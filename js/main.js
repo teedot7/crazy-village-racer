@@ -1,6 +1,9 @@
 // Ties every module together: loading, sessions (race / time trial / free roam), the frame loop and menus.
 import * as THREE from 'three';
-import {loadWorld,wrap,clamp} from './geo.js';
+import {firstTier} from './early.js';
+import {openWorld,wrap,clamp} from './geo.js';
+import {rest,hurry} from './pace.js';
+import {dismiss} from './painting.js';
 import {Router,registerTracks,saveCustom,deleteCustom} from './tracks.js';
 import {createGround} from './ground.js';
 import {createBuildings} from './buildings.js';
@@ -26,7 +29,6 @@ import {createShowoff} from './showoff.js';
 import {createReplay,createPhotoMode} from './replay.js';
 import {createGfx} from './gfx.js';
 import {createFuel} from './fuel.js';
-import {createStreetView} from './streetview.js';
 import {pickTier} from './quality.js';
 
 const CARS=[...CAR_TYPES,...EXTRA_CAR_TYPES].map(c=>({...c,phys:{...PHYS[c.id],...c.phys}}));
@@ -42,35 +44,49 @@ function disposeTree(root){root.removeFromParent();root.traverse(o=>{o.geometry?
 async function boot(){
  const plainInterior=()=>({group:new THREE.Group(),eye:{x:.35,y:1.15,z:.1},update(){},setNight(){},mirrors:[],dispose(){}});
  let createInterior=plainInterior;
- try{({createInterior}=await import('./interiors.js'))}catch(e){console.warn('No detailed interiors',e)}
- const world=await loadWorld(),router=new Router(world);
+ const{world,land}=await openWorld(),router=new Router(world);
  registerTracks(world,router);
  const mapsKey=(window.VILLAGE_RACER?.googleMapsApiKey||'').trim();
  // The first time a key is present, make real Street View the default view.
  try{if(mapsKey&&!localStorage.getItem('villageRacer.streetDefault')){const s=JSON.parse(localStorage.getItem('villageRacer.ui'))||{};s.view='streetview';localStorage.setItem('villageRacer.ui',JSON.stringify(s));localStorage.setItem('villageRacer.streetDefault','1')}}catch{}
  const ui=createUI(uiRoot,{world,carTypes:CARS,getRecords});
- const paint=()=>new Promise(r=>setTimeout(r,20));
- const step=async(p,t)=>{ui.setLoading(p,t);await paint()};
- await step(.1,'Unrolling the map');
+ const audio=createAudio(),input=createInput(document.body);input.active=false;ui.setTouch?.(input.touch);
+ addEventListener('pointerdown',()=>{audio.resume();if(!start.music){start.music=true;let on=true;try{const s=JSON.parse(localStorage.getItem('villageRacer.ui'));if(s){on=s.music!==false;audio.setMuted(!!s.muted)}}catch{}audio.music(on)}},{once:true});
+ // The menu comes first and the village is built behind it. A button that needs the village is remembered, and pressed again once it stands.
+ let ready=false,held=null,progress=0,doing='';
+ const menu=()=>ui.showMenu({circuits:world.circuits,cars:CARS,settings:{},hasMapsKey:!!mapsKey});
+ for(const type of['start','career','editor','editTrack','deleteTrack'])ui.on(type,v=>{if(ready)return;if(type==='start')immersive();held=[type,v];hurry(true);ui.setBuild(1);ui.setLoading(progress,doing)});
+ const step=async(p,t)=>{progress=p;doing=t;if(held)ui.setLoading(p,t);else ui.setBuild(p);await rest()};
+ menu();document.getElementById('splash')?.remove();
+ const cabins=import('./interiors.js').then(m=>{createInterior=m.createInterior},e=>console.warn('No detailed interiors',e));
+ await new Promise(ok=>{requestAnimationFrame(()=>setTimeout(ok));setTimeout(ok,300)}); // let the menu be drawn
+ await step(.05,'Unrolling the map');await land;await step(.1,'Unrolling the map');
  const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true,powerPreference:'high-performance'});
+ renderer.debug.checkShaderErrors=/^(localhost|127\.0\.0\.1)$/.test(location.hostname); // reading shader logs stalls phones
  host.appendChild(renderer.domElement);
  const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(62,1,.3,3500);
  camera.rotation.order='YXZ';scene.add(camera);
  const gfx=createGfx(renderer,scene,camera);
  const sky=createSky(scene,renderer),rainMesh=scene.getObjectByName('rain');
  const scenery=new THREE.Group();scene.add(scenery);
- await step(.25,'Laying tarmac');const ground=createGround(world,world.circuits[0]);scenery.add(ground.group);
- await step(.45,'Building cottages');const buildings=createBuildings(world);scenery.add(buildings.group);
- await step(.55,'Opening garages');const garages=createGarages(world);scenery.add(garages.group);
+ // the ground waits for its textures to be painted, so the houses go up in the meantime
+ const laying=createGround(world,world.circuits[0]);laying.catch(()=>{}); // awaited below
+ await step(.15,'Opening garages');const garages=createGarages(world);world._garageList=garages.list; // houses and hedges keep clear of these
+ await step(.2,'Building cottages');const buildings=await createBuildings(world,{skip:firstTier.wallSkip});scenery.add(buildings.group,garages.group);
+ await step(.5,'Filling the pumps');
  const fuel=createFuel(uiRoot,world,garages);scenery.add(fuel.group);world._pumps=fuel.pumps; // plants keep clear of these
- await step(.7,'Growing hedges');const nature=createNature(world,world.circuits[0]);scenery.add(nature.group);
+ await step(.55,'Growing hedges');const nature=await createNature(world,world.circuits[0]);scenery.add(nature.group);
+ await step(.8,'Laying tarmac');const ground=await laying;scenery.add(ground.group);dismiss();
+ await step(.85,'Waking the neighbours');
  let fHeld=false;addEventListener('keydown',e=>{if(e.code==='KeyF'&&!/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName))fHeld=true});addEventListener('keyup',e=>{if(e.code==='KeyF')fHeld=false});addEventListener('blur',()=>{fHeld=false});
  const traffic=createTraffic(world);scenery.add(traffic.group);
- const effects=createEffects(scene,world),audio=createAudio(),input=createInput(document.body);
+ const effects=createEffects(scene,world);await rest();
  const rig=createCameraRig(camera,renderer.domElement,world);
  const editor=createEditor(uiRoot,{world,router}),garageUI=createGarageUI(uiRoot,{carTypes:CARS});
  const career=createCareer(uiRoot,{world,carTypes:CARS,botLevels:BOT_LEVELS});
+ await rest();
  const showoff=createShowoff(uiRoot,scenery,world),replay=createReplay(),photo=createPhotoMode(camera,renderer.domElement,renderer);
+ await rest();
  const bounds=createBounds(world,[...garages.list,...fuel.pumps]);
  let sv=null;
  const allColliders=[...buildings.colliders,...nature.colliders];
@@ -162,7 +178,7 @@ async function boot(){
  const fmt=t=>{const m=Math.floor(t/60),s=t-m*60;return m+':'+(s<10?'0':'')+s.toFixed(2)};
 
  async function openStreet(){
-  if(!sv)sv=createStreetView($('sv'),{world,apiKey:mapsKey});
+  if(!sv){const m=await import('./streetview.js');sv||=m.createStreetView($('sv'),{world,apiKey:mapsKey})}
   if(!sv.ready){const r=await sv.load();if(!r.ok){ui.toast(r.reason);S&&(S.cfg.view='3d');ui.setMode('3d');return}}
   if(!S)return;S.cfg.view='streetview';ui.setMode('streetview');sv.start(S.circuit)}
  function closeStreet(){sv?.show(false);if(S)S.cfg.view='3d';ui.setMode('3d');setStreet(false)}
@@ -172,7 +188,7 @@ async function boot(){
 
  function setPaused(on){paused=on;input.active=rig.active=!on}
  function toMenu(){setStreet(false);sv?.show(false);if(photo.active)photo.exit();document.body.classList.remove('photo');endSession();phase='menu';paused=false;input.active=rig.active=false;ui.showHUD(false);ui.showPause(false);
-  ui.showMenu({circuits:world.circuits,cars:CARS,settings:{},hasMapsKey:!!mapsKey})}
+  menu()}
 
  function finish(){if(!S||S.done)return;S.done=true;const r=S.race,p=r.standings.find(e=>e.isPlayer);audio.play('finish');
   const cfg=S.cfg,out=career.raceFinished({circuitId:S.circuit.id,mode:cfg.mode,position:p.position,total:S.cars.length,time:p.finishTime,bestLap:p.bestLap,carId:S.player.type,levelId:S.level.id,eventId:cfg.eventId})||{};
@@ -224,7 +240,6 @@ async function boot(){
  input.on('horn',()=>{if(phase==='drive'&&!paused)audio.play('horn')});input.on('mute',()=>audio.setMuted(!audio.muted));
  input.on('mode',()=>{if(phase!=='drive'||paused)return;S.cfg.view==='streetview'?closeStreet():openStreet()});
  document.addEventListener('visibilitychange',()=>{if(document.hidden&&phase==='drive'&&!paused&&!garageUI.isOpen){setPaused(true);ui.showPause(true)}});
- addEventListener('pointerdown',()=>{audio.resume();if(!start.music){start.music=true;let on=true;try{const s=JSON.parse(localStorage.getItem('villageRacer.ui'));if(s){on=s.music!==false;audio.setMuted(!!s.muted)}}catch{}audio.music(on)}},{once:true});
 
  // A phone can take the graphics context away. three rebuilds its own state; if it never comes back, offer a reload.
  let lost=null,lostTimer=0;
@@ -312,8 +327,13 @@ async function boot(){
   sky.update(dt,camera.position);ground.setWet?.(sky.state.wet);if(!street){ground.update(camera.position);nature.update(dt,now0+=dt,camera.position);garages.update(dt,now0)}
   gfx.enabled=!street;gfx.render(dt,{speed:S?.player.state.speed||0,cockpit:!!S&&rig.mode==='cockpit'})}
  let now0=0;
- ui.setLoading(1);toMenu();requestAnimationFrame(tick);
+ await cabins;
+ await step(.92,'Mixing the paint');sky.update(.001,camera.position);
+ // a browser that never reports back must not keep the player waiting: the first frame builds whatever is missing
+ await Promise.race([gfx.compile().catch(e=>console.warn('Shaders not ready early',e)),new Promise(ok=>setTimeout(ok,10000))]);
+ ready=true;hurry(false);ui.setBuild(1);toMenu();ui.setLoading(1);requestAnimationFrame(tick);
+ if(held)ui.fire(...held);
  // Handles for local testing from the console.
  window.__vr={gfx,world,router,renderer,scene,camera,rig,input,sky,get S(){return S},get phase(){return phase},get paused(){return paused},start,advance,toMenu,setPaused,garages,fuel,bounds,traffic,career,editor,garageUI,CARS,BOT_LEVELS,showoff,replay};
 }
-boot().catch(e=>{console.error(e);const d=document.createElement('p');d.style.cssText='position:fixed;inset:40% 10%;z-index:99;font:18px system-ui;text-align:center';d.textContent='The game could not start: '+e.message;document.body.appendChild(d)});
+boot().catch(e=>{console.error(e);document.getElementById('splash')?.remove();const d=document.createElement('p');d.style.cssText='position:fixed;inset:40% 10%;z-index:99;font:18px system-ui;text-align:center';d.textContent='The game could not start: '+e.message;document.body.appendChild(d)});

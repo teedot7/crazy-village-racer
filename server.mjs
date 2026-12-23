@@ -15,7 +15,7 @@ http.createServer((q,r)=>{let u;try{u=new URL(q.url,'http://x').pathname}catch{u
  const file=path.join(root,u),none=()=>{if(u==='/config.local.js')return send('');r.writeHead(404);r.end('Not found')};
  fs.stat(file,(se,st)=>{if(se||!st.isFile())return none();fs.readFile(file,(e,d)=>{if(e)return none();
   head.Vary='Accept-Encoding';
-  if(!/\bgzip\b/.test(q.headers['accept-encoding']||''))return send(d);
+  if(u.endsWith('.pack')||!/\bgzip\b/.test(q.headers['accept-encoding']||''))return send(d);
   gzip(file,st.mtimeMs,d).then(z=>{head['Content-Encoding']='gzip';send(z)},()=>send(d))})})}).listen(PORT,lan?'0.0.0.0':'127.0.0.1',()=>{
  console.log('http://localhost:'+PORT);
  if(lan)for(const a of Object.values(os.networkInterfaces()).flat())if(a.family==='IPv4'&&!a.internal)console.log('http://'+a.address+':'+PORT+'  (phone, same Wi-Fi)')});

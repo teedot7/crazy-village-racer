@@ -13,7 +13,8 @@ const SEG = 20, RAD = 6, HOSE_R = 0.032;
 // ---------- placement ----------
 function segDist(x, z, a, b) {
   const dx = b[0] - a[0], dz = b[1] - a[1], t = clamp(((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1), 0, 1);
-  return Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t);
+  const ex = x - a[0] - dx * t, ez = z - a[1] - dz * t;
+  return Math.sqrt(ex * ex + ez * ez);
 }
 
 /** bay + pump footprint sample points for a bay centre, road direction (tx,tz) and outward normal (ox,oz) */

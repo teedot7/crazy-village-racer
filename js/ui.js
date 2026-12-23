@@ -47,6 +47,7 @@ export function createUI(root,{world,carTypes,getRecords}){
  for(const[k,v]of[['↑ / W','Accelerate'],['↓ / S','Brake, then reverse'],['← → / A D','Steer'],['Space','Handbrake drift'],['Shift','Boost'],['C','Change camera: outside, far, inside, bonnet'],['Hold right click','Look around'],['F','Fill up at a fuel pump'],['V','3D / Street View'],['R','Reset car'],['H','Horn'],['Q / E / X','Left, right, hazard lights'],['M','Mute'],['Esc / P','Pause'],['Touch & gamepad','On-screen buttons or pad']]){h('dt',null,k,dl);h('dd',null,v,dl)}
  const go=mode=>{if(!sel.circuitId)return;save();view=sel.view;applyView();
   emit('start',{circuitId:sel.circuitId,carId:sel.carId,color:sel.color,laps:sel.laps,rivals:mode==='race'?sel.rivals:0,levelId:sel.level,mode,view:sel.view,time:sel.time,weather:sel.weather})};
+ const built=h('div','vr-built vr-hidden',null,foot);
  const goRow=h('div','vr-go',null,foot);
  btn('vr-start','Start your engines',goRow,()=>go(sel.mode));
  btn('vr-start vr-free','Free drive',goRow,()=>go('free')).title='No race and no clock: explore the whole village';
@@ -167,7 +168,7 @@ export function createUI(root,{world,carTypes,getRecords}){
   for(const r of rows){const tr=h('tr',r.isPlayer?'me':null,null,table);for(const t of[r.position,r.name,r.time>0?fmt(r.time):'Still out',fmt(r.bestLap)])h('td',null,t,tr)}
   res.classList.remove('vr-hidden');again.focus()}
 
- const[load,lbox]=overlay('Loading');const ltext=h('p',null,'Loading',lbox),lbar=h('i',null,null,h('div','vr-progress',null,lbox));
+ const[load,lbox]=overlay('Loading');load.style.zIndex=3; /* over the menu's sticky buttons */const ltext=h('p',null,'Loading',lbox),lbar=h('i',null,null,h('div','vr-progress',null,lbox));
 
  let countTimer=0;
  function showCount(n){clearTimeout(countTimer);count.textContent=n>0?n:'GO!';count.classList.toggle('go',!(n>0));count.classList.remove('vr-hidden');count.style.animation='none';void count.offsetWidth;count.style.animation='';
@@ -191,6 +192,10 @@ export function createUI(root,{world,carTypes,getRecords}){
   showHUD(on){hud.classList.toggle('vr-hidden',!on);if(on){for(const k in last)delete last[k];mapAt=0;res.classList.add('vr-hidden')}},
   updateHUD,showCount,toast,showPause,showResults,
   on(type,fn){(handlers[type]||=[]).push(fn)},
+  /** sends an event as if its button had been pressed */
+  fire:emit,
+  /** 0..1: how much of the village is up, shown under the menu until it is all there */
+  setBuild(p){built.classList.toggle('vr-hidden',p>=1);built.textContent='Building the village: '+Math.round(p*100)+'%';built.style.setProperty('--p',p*100+'%')},
   setLoading(p,text){const done=p==null||p>=1;load.classList.toggle('vr-hidden',done);if(done)return;ltext.textContent=text||'Loading';lbar.style.width=Math.round(p*100)+'%'},
   setMode(mode){if(mode==='streetview'||mode==='3d'){view=mode;applyView()}}
  };

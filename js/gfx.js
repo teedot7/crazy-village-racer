@@ -102,6 +102,15 @@ export function createGfx(renderer, scene, camera) {
       quality = q;
       allocate();
     },
+    /** builds every shader ahead of the first frame, off the main thread where the browser can */
+    async compile() {
+      const post = gfx.enabled && quality.post;
+      if (post && !main) allocate();
+      renderer.setRenderTarget(post ? main : null); // the output format is part of the shader
+      const ready = renderer.compileAsync(scene, camera);
+      renderer.setRenderTarget(null);
+      await ready;
+    },
     render(dt = 1 / 60, {speed = 0, cockpit = false} = {}) {
       if (!gfx.enabled || !quality.post || renderer.getClearAlpha() < 1) {
         renderer.setRenderTarget(null);

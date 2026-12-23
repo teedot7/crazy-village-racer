@@ -97,8 +97,9 @@ export function createVillage(world) {
 /** gravel drives to garages and paved paths to front doors; they are remembered in world._drives so that hedges leave a gap */
 export function layDrives(world, kit, houses) {
   const FOOT = new Set(['footway', 'path', 'steps', 'cycleway', 'pedestrian', 'bridleway', 'track']), out = world._drives = [], UP = [0, 1, 0], white = new kit.THREE.Color(0xffffff);
-  const blocked = (x, z, self) => world.buildings.some(b => b !== self && Math.abs(b.poly[0][0] - x) < 60 && Math.abs(b.poly[0][1] - z) < 60 && pointInPoly(x, z, b.poly));
+  const blocked = (near, x, z, self) => near.some(b => b !== self && Math.abs(b.poly[0][0] - x) < 60 && Math.abs(b.poly[0][1] - z) < 60 && pointInPoly(x, z, b.poly));
   for (const { h, b } of houses) {
+    const near = world.buildings.filter(o => Math.abs(o.poly[0][0] - h.c[0]) < 160 && Math.abs(o.poly[0][1] - h.c[1]) < 160); // a drive is at most 32 m long
     const at = (U, V) => [h.c[0] + h.v[1] * U + h.v[0] * V, h.c[1] - h.v[0] * U + h.v[1] * V];
     for (const kind of ['garage', 'doors']) {
       const w = h.wings.find(w => w[kind]?.some(q => q[0] === 'f')); if (!w) continue;
@@ -108,7 +109,7 @@ export function layDrives(world, kit, houses) {
       const ux = (n.x - a[0]) / d, uz = (n.z - a[1]) / d;
       if (ux * h.v[0] + uz * h.v[1] < .45) continue; // the road is not in front
       const W = kind === 'garage' ? 1.5 : .55, N = Math.max(1, Math.round(len / 1.5)), mat = kind === 'garage' ? 'gravel' : 'paving', t = kit.TILE[mat], px = -uz * W, pz = ux * W;
-      let ok = true; for (let i = 0; i <= N && ok; i++) if (blocked(a[0] + ux * len * i / N, a[1] + uz * len * i / N, b)) ok = false;
+      let ok = true; for (let i = 0; i <= N && ok; i++) if (blocked(near, a[0] + ux * len * i / N, a[1] + uz * len * i / N, b)) ok = false;
       if (!ok) continue;
       const cell = kit.use(a[0], a[1]), P = (i, s) => { const x = a[0] + ux * len * i / N + px * s, z = a[1] + uz * len * i / N + pz * s; return [x, world.heightAt(x, z) + .07, z]; };
       for (let i = 0; i < N; i++) { const q = [P(i, -1), P(i + 1, -1), P(i + 1, 1), P(i, 1)]; cell[mat].quad(...q, ...q.map(p => [p[0] / t, p[2] / t]), UP, white); }

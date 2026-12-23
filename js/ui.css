@@ -181,3 +181,5 @@ body.touch .vr-padset label.vr-touchonly{display:grid}
  body.touch .vr-go .vr-start{flex:1}
  body.touch .vr-box th,body.touch .vr-box td{padding:3px 5px}
 }
+.vr-built{position:absolute;right:0;bottom:100%;padding:3px 12px;border-radius:8px 8px 0 0;font-size:12px;color:var(--cream);background:linear-gradient(90deg,#c4161c var(--p,0%),#0b1f15 var(--p,0%))}
+@media (max-width:900px),(max-height:500px){body.touch .vr-built{position:sticky;bottom:calc(72px + var(--b));z-index:2;order:1;align-self:center;margin-bottom:-8px}}
