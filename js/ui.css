@@ -1,0 +1,104 @@
+.vr{--green:#14402a;--cream:#f4eedc;--red:#c4161c;--ink:#1c1c18;--bottom:12px;position:fixed;inset:0;pointer-events:none;z-index:10;color:var(--ink);font:14px/1.35 "Segoe UI",system-ui,sans-serif}
+.vr *{box-sizing:border-box}
+.vr.vr-street{--bottom:36px}
+.vr .vr-hidden{display:none!important}
+.vr button,.vr select,.vr summary{font:inherit;cursor:pointer;color:inherit}
+.vr button:focus-visible,.vr select:focus-visible,.vr summary:focus-visible{outline:4px solid #f2c200;outline-offset:2px}
+.vr h1,.vr h2{font-family:"Gill Sans","Gill Sans MT","Trebuchet MS",sans-serif;text-transform:uppercase;letter-spacing:.04em;margin:0}
+.vr h2{font-size:15px;color:var(--green);border-bottom:3px double var(--green);padding-bottom:3px}
+
+.vr-menu{position:absolute;inset:0;pointer-events:auto;overflow:auto;background:var(--green);padding:12px;display:grid;gap:10px;grid-template:"head head head" auto "tracks cars opts" minmax(0,1fr) "foot foot foot" auto/minmax(0,1fr) 310px 250px}
+.vr-head{grid-area:head;text-align:center;color:var(--cream);border:3px solid var(--cream);border-radius:12px;box-shadow:0 0 0 3px var(--red);padding:4px}
+.vr-head h1{font-size:40px;line-height:1.1}
+.vr-sub{margin:0;font-family:Georgia,serif;font-style:italic}
+.vr-panel{background:var(--cream);border:3px solid var(--ink);border-radius:10px;padding:10px;min-height:0;display:flex;flex-direction:column;gap:8px}
+.vr-tracks{grid-area:tracks}.vr-cars{grid-area:cars;overflow:auto}.vr-opts{grid-area:opts;overflow:auto}
+.vr-tracklist{overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(166px,1fr));gap:8px;align-content:start;padding:4px}
+.vr-card,.vr-make{border:2px solid var(--green);border-radius:8px;background:#fffaf0;padding:4px;display:flex;flex-direction:column}
+.vr-card.on{border-color:var(--red);box-shadow:0 0 0 3px var(--red)}
+.vr-pick{all:unset;display:flex;flex-direction:column;align-items:center;text-align:center;overflow-wrap:anywhere}
+.vr canvas{max-width:100%}
+.vr-cardbtns,.vr-row{display:flex;gap:6px;justify-content:center;flex-wrap:wrap;margin-top:4px}
+.vr .vr-mini{background:var(--cream);border:2px solid var(--green);border-radius:6px;padding:2px 8px;font-size:12px;font-weight:600}
+.vr .vr-danger{border-color:var(--red);color:var(--red)}
+.vr .vr-make{align-items:center;justify-content:center;background:var(--red);color:#fff;border:3px dashed #fff;outline-color:#f2c200;text-align:center;min-height:150px}
+.vr-make b{font-size:40px;line-height:1}.vr-make strong{font-size:17px;text-transform:uppercase}
+.vr-carlist{display:flex;flex-wrap:wrap;gap:5px}
+.vr .vr-chip{border:2px solid var(--green);border-radius:20px;background:#fffaf0;padding:3px 10px}
+.vr .vr-chip.on{background:var(--green);color:var(--cream)}
+.vr-blurb{margin:0;font-family:Georgia,serif;font-style:italic}
+.vr-stat{display:grid;grid-template-columns:90px 1fr;align-items:center;gap:6px}
+.vr-stat div,.vr-progress,.vr-boost{height:10px;background:#14402a26;border-radius:5px;overflow:hidden}
+.vr-stat i,.vr-progress i,.vr-boost i{display:block;height:100%;background:var(--green)}
+.vr-swatches{display:flex;flex-wrap:wrap;gap:6px}
+.vr .vr-swatch{width:28px;height:28px;border-radius:50%;border:2px solid var(--ink)}
+.vr .vr-swatch.on{box-shadow:0 0 0 3px var(--cream),0 0 0 6px var(--red)}
+.vr-opts label{display:grid;grid-template-columns:92px 1fr;align-items:center;font-weight:600}
+.vr select{background:#fffaf0;border:2px solid var(--green);border-radius:6px;padding:4px;min-width:0}
+.vr select:disabled{opacity:.4}
+.vr-foot{grid-area:foot;display:flex;align-items:center;justify-content:space-between;gap:12px;color:var(--cream);position:relative}
+.vr-help summary{color:var(--cream);border:2px solid var(--cream);border-radius:6px;padding:4px 12px}
+.vr-help dl{position:absolute;bottom:100%;left:0;margin:0 0 6px;background:var(--cream);color:var(--ink);border:3px solid var(--ink);border-radius:8px;padding:10px;display:grid;grid-template-columns:auto auto;gap:2px 14px;max-width:100%}
+.vr-help dt{font-weight:700}.vr-help dd{margin:0}
+.vr .vr-start{background:var(--red);color:#fff;border:3px solid #fff;box-shadow:0 0 0 3px var(--ink);border-radius:10px;padding:10px 34px;font-size:20px;font-weight:800;text-transform:uppercase}
+.vr .vr-btn{background:var(--cream);border:3px solid var(--green);border-radius:8px;padding:8px 18px;font-weight:700}
+
+.vr-hud{position:absolute;inset:0}
+.vr-sign{position:absolute;top:10px;background:var(--cream);border:3px solid var(--ink);border-radius:8px;padding:6px 12px;font-variant-numeric:tabular-nums}
+.vr-pos{left:10px;display:flex;flex-direction:column}.vr-pos b{font-size:28px;color:var(--green)}
+.vr-times{right:10px;min-width:170px}.vr-times div{display:flex;justify-content:space-between;gap:12px}
+.vr-road{position:absolute;top:10px;left:50%;transform:translateX(-50%);background:#fff;border:3px solid var(--ink);padding:3px 16px;font:700 17px "Gill Sans","Trebuchet MS",sans-serif;text-transform:uppercase;white-space:nowrap;max-width:44vw;overflow:hidden;text-overflow:ellipsis}
+.vr-road:empty{display:none}
+.vr-cam{position:absolute;top:48px;left:50%;transform:translateX(-50%);color:#fff;text-shadow:0 1px 3px #000;font-size:12px;text-transform:capitalize;white-space:nowrap}
+.vr-toggles{position:absolute;top:106px;right:10px;display:flex;gap:4px;pointer-events:auto}
+.vr-wrong{position:absolute;top:22%;left:50%;transform:translateX(-50%);background:var(--red);color:#fff;border:4px solid #fff;border-radius:8px;padding:8px 24px;font-size:26px;font-weight:800;text-transform:uppercase;white-space:nowrap}
+.vr-map{position:absolute;left:10px;bottom:var(--bottom);width:200px;height:200px;border-radius:50%;border:4px solid var(--green);box-shadow:0 0 0 3px var(--cream)}
+.vr-speedo{position:absolute;right:10px;bottom:var(--bottom);width:170px;height:170px;border-radius:50%;background:var(--cream);border:6px solid var(--red);display:flex;flex-direction:column;align-items:center;justify-content:center}
+.vr-speedo canvas{position:absolute;inset:0;width:100%;height:100%}
+.vr-speedo b{font-size:46px;line-height:1;font-variant-numeric:tabular-nums}
+.vr-gear{font-weight:800;color:var(--green)}
+.vr-boost{width:80px;margin-top:3px}.vr-boost i{width:0;background:var(--red)}
+
+.vr-count{position:absolute;top:28%;left:0;right:0;text-align:center;font-size:130px;font-weight:900;color:var(--cream);-webkit-text-stroke:5px var(--ink);paint-order:stroke fill;animation:vr-pop .5s ease-out}
+.vr-count.go{color:#f2c200}
+.vr-toasts{position:absolute;top:36%;left:0;right:0;display:flex;flex-direction:column;align-items:center;gap:6px}
+.vr-toast{background:var(--green);color:var(--cream);border:2px solid var(--cream);border-radius:8px;padding:6px 16px;font-weight:700;animation:vr-pop .25s ease-out}
+.vr-overlay{position:absolute;inset:0;pointer-events:auto;background:#0b1f15b3;display:flex;padding:12px;overflow:auto}
+.vr-box{margin:auto;min-width:min(340px,100%);max-width:100%;text-align:center}
+.vr-box table{border-collapse:collapse;font-variant-numeric:tabular-nums}
+.vr-box th,.vr-box td{padding:3px 10px;text-align:left;border-bottom:1px solid #14402a44}
+.vr-box tr.me{background:#f2c20066;font-weight:700}
+.vr-record{color:var(--red);font-weight:700}
+@keyframes vr-pop{from{scale:1.5;opacity:0}}
+
+@media (max-width:900px){
+ .vr-menu{display:flex;flex-direction:column}
+ .vr-menu>*{flex:none}
+ .vr-tracklist{max-height:52vh}
+ .vr-head h1{font-size:30px}
+ .vr-foot{flex-wrap:wrap;justify-content:center}
+}
+@media (max-width:700px),(max-height:500px){
+ .vr-map{width:110px;height:110px}
+ .vr-speedo{width:110px;height:110px;border-width:4px}
+ .vr-speedo b{font-size:28px}.vr-speedo small{font-size:10px}.vr-boost{width:54px;height:6px}
+ .vr-sign{font-size:11px;padding:3px 7px}.vr-pos b{font-size:18px}.vr-times{min-width:120px}
+ .vr-road{top:auto;bottom:var(--bottom);font-size:12px;padding:2px 8px}
+ .vr-cam{display:none}.vr-toggles{top:66px}
+ .vr-count{font-size:80px}
+}
+/* touch controls own the bottom corners */
+@media (pointer:coarse){
+ .vr-map{bottom:auto;top:76px}
+ .vr-speedo{bottom:auto;top:96px}
+ .vr-road{top:10px;bottom:auto}
+}
+@media (prefers-reduced-motion:reduce){.vr *{animation:none!important;transition:none!important}}
+
+/* Google's terms do not allow a non-Google map next to Street View. */
+.vr-street .vr-map{display:none}
+.vr-foot .vr-btn{color:#14402a;background:#f4eedc}
+
+.vr .vr-free{background:#f2c200;color:#1b1b1b;padding:10px 24px}
+.vr-places{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;max-width:420px;margin:4px auto}
+.vr-places strong{flex-basis:100%;text-align:center}

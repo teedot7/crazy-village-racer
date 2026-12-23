@@ -1,0 +1,4 @@
+import fs from 'fs';const la0=51.505,la1=51.540,lo0=-0.855,lo1=-0.795,nx=40,ny=36;const P=[];
+for(let j=0;j<ny;j++)for(let i=0;i<nx;i++)P.push([(la0+(la1-la0)*j/(ny-1)).toFixed(6),(lo0+(lo1-lo0)*i/(nx-1)).toFixed(6)]);
+const h=[];for(let k=0;k<P.length;k+=100){const r=await fetch('https://api.opentopodata.org/v1/eudem25m?locations='+P.slice(k,k+100).map(p=>p.join(',')).join('|'));const j=await r.json();if(!j.results)throw Error(JSON.stringify(j));h.push(...j.results.map(x=>x.elevation));await new Promise(r=>setTimeout(r,1200))}
+fs.writeFileSync('elevation.json',JSON.stringify({south:la0,north:la1,west:lo0,east:lo1,nx,ny,order:'row-major, south to north, west to east',source:'EU-DEM 25m via opentopodata.org',h}));console.log(h.length,Math.min(...h),Math.max(...h),h.filter(x=>x==null).length)

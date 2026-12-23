@@ -1,0 +1,5 @@
+// Extends elevation.json westwards by 11 columns on the same grid spacing.
+import fs from 'fs';const f=new URL('elevation.json',import.meta.url),e=JSON.parse(fs.readFileSync(f)),K=11,d=(e.east-e.west)/(e.nx-1);if(e.nx!==40)throw Error('already widened');
+const P=[];for(let j=0;j<e.ny;j++)for(let i=0;i<K;i++)P.push([(e.south+(e.north-e.south)*j/(e.ny-1)).toFixed(6),(e.west-(K-i)*d).toFixed(6)]);const n=[];
+for(let k=0;k<P.length;k+=100){let j;for(let t=0;t<4;t++){const r=await fetch('https://api.opentopodata.org/v1/eudem25m?locations='+P.slice(k,k+100).map(p=>p.join(',')).join('|'));if(r.ok){j=await r.json();break}console.log('retry',r.status);await new Promise(r=>setTimeout(r,4000))}if(!j?.results)throw Error('height service unavailable');n.push(...j.results.map(x=>x.elevation));await new Promise(r=>setTimeout(r,1100))}
+const h=[];for(let j=0;j<e.ny;j++)h.push(...n.slice(j*K,j*K+K),...e.h.slice(j*40,j*40+40));e.west-=K*d;e.nx+=K;e.h=h;fs.writeFileSync(f,JSON.stringify(e));console.log(e.nx,h.length,h.filter(x=>x==null).length,e.west)
