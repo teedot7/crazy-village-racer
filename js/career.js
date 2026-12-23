@@ -110,6 +110,12 @@ const CSS = `
 .vc-locked{opacity:.6}
 .vc-toasts{position:fixed;top:64px;left:0;right:0;z-index:30;display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:none;font:700 14px "Segoe UI",system-ui,sans-serif}
 .vc-toasts div{background:#14402a;color:#f4eedc;border:3px solid #f2c200;border-radius:8px;padding:6px 16px}
+body.touch .vc{padding:calc(8px + env(safe-area-inset-top)) calc(8px + env(safe-area-inset-right)) env(safe-area-inset-bottom) calc(8px + env(safe-area-inset-left));-webkit-user-select:none;user-select:none}
+body.touch .vc button{min-height:44px}
+body.touch .vc-body{overscroll-behavior:contain;padding-bottom:8px}
+body.touch .vc-toasts{top:calc(64px + env(safe-area-inset-top))}
+@media (max-height:500px){body.touch .vc{gap:6px}body.touch .vc-head{padding:2px 10px}body.touch .vc h1{font-size:18px}body.touch .vc .vc-tabs button{padding:4px 12px}}
+@media (max-width:420px){body.touch .vc .vc-tabs button{padding:6px 10px}}
 `;
 
 export function createCareer(root, { world, carTypes = [], botLevels = [] } = {}) {
@@ -373,6 +379,7 @@ export function createCareer(root, { world, carTypes = [], botLevels = [] } = {}
   function open() {
     if (!isOpen) { lastFocus = document.activeElement; window.addEventListener('keydown', onKey, true); }
     isOpen = true; view.hidden = false;
+    closeBtn.textContent = document.body?.classList?.contains('touch') ? 'Close' : 'Close (Esc)';
     render();
     closeBtn.focus?.();
   }

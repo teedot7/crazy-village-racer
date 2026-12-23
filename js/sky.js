@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import {clamp, rng} from './geo.js';
 
-const SHADOW_HALF = 60, SHADOW_MAP = 2048, SUN_DIST = 180;
+const SUN_DIST = 180;
 const RAIN_N = 3000, RAIN_W = 50, RAIN_H = 28;
 const BLEND = 1.5; // seconds
 
@@ -46,7 +46,7 @@ float noise(vec2 p){
 }
 float fbm(vec2 p){
   float s = 0.0, a = 0.5;
-  for (int i = 0; i < 5; i++) { s += a * noise(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p + 17.3; a *= 0.52; }
+  for (int i = 0; i < OCTAVES; i++) { s += a * noise(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p + 17.3; a *= 0.52; }
   return s;
 }
 float hg(float c, float g){ return (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * c, 1.5); }
@@ -207,7 +207,7 @@ export function createSky(scene, renderer) {
   };
   const dome = new THREE.Mesh(
     new THREE.SphereGeometry(500, 32, 20),
-    new THREE.ShaderMaterial({uniforms, vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, fog: false})
+    new THREE.ShaderMaterial({uniforms, defines: {OCTAVES: 5}, vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, fog: false})
   );
   // drawn after the opaque scene so only visible sky pixels are shaded
   dome.name = 'sky'; dome.frustumCulled = false; dome.renderOrder = 1000;
@@ -215,7 +215,7 @@ export function createSky(scene, renderer) {
   // reflection / ambient environment, baked from the same sky
   const envScene = new THREE.Scene();
   const envDome = new THREE.Mesh(new THREE.SphereGeometry(50, 32, 20),
-    new THREE.ShaderMaterial({uniforms, defines: {ENV: 1}, vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, fog: false}));
+    new THREE.ShaderMaterial({uniforms, defines: {ENV: 1, OCTAVES: 5}, vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, fog: false}));
   envScene.add(envDome);
   let pmrem = null, envTarget = null, envDirty = true;
   function makeEnv(r = renderer) {
@@ -233,10 +233,17 @@ export function createSky(scene, renderer) {
 
   const sun = new THREE.DirectionalLight(0xffffff, 1);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(SHADOW_MAP, SHADOW_MAP);
   const sc = sun.shadow.camera;
-  sc.left = sc.bottom = -SHADOW_HALF; sc.right = sc.top = SHADOW_HALF; sc.near = 20; sc.far = SUN_DIST + 160;
-  sc.updateProjectionMatrix();
+  let shadowHalf = 60, shadowSize = 2048;
+  function frameShadow(size, half) {
+    if (size !== shadowSize) { sun.shadow.map?.dispose(); sun.shadow.map = null; }
+    shadowSize = size; shadowHalf = half;
+    sun.shadow.mapSize.set(size, size);
+    sc.left = sc.bottom = -half; sc.right = sc.top = half;
+    sc.updateProjectionMatrix();
+  }
+  sc.near = 20; sc.far = SUN_DIST + 160;
+  frameShadow(shadowSize, shadowHalf);
   sun.shadow.bias = -0.0002; sun.shadow.normalBias = 0.035; sun.shadow.radius = 2;
   const hemi = new THREE.HemisphereLight(0xffffff, 0x444444, 1);
   const fog = new THREE.FogExp2(0xffffff, 0.001);
@@ -317,7 +324,7 @@ export function createSky(scene, renderer) {
     // snap the shadow frustum centre to whole texels in light space to stop edges crawling
     right.crossVectors(Y, dir).normalize();
     up.crossVectors(dir, right);
-    const texel = 2 * SHADOW_HALF / SHADOW_MAP;
+    const texel = 2 * shadowHalf / shadowSize;
     const a = Math.round(camPos.dot(right) / texel) * texel, b = Math.round(camPos.dot(up) / texel) * texel, c = camPos.dot(dir);
     centre.set(0, 0, 0).addScaledVector(right, a).addScaledVector(up, b).addScaledVector(dir, c);
     sun.target.position.copy(centre);
@@ -341,6 +348,19 @@ export function createSky(scene, renderer) {
     state,
     envScene,
     makeEnv,
+    /** a tier from quality.js; safe to call at any time */
+    setQuality(q) {
+      frameShadow(q.shadowMap, q.shadowHalf);
+      const type = q.softShadows ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+      if (type !== renderer.shadowMap.type) {
+        renderer.shadowMap.type = type;
+        scene.traverse(o => { for (const m of [].concat(o.material || [])) m.needsUpdate = true; });
+      }
+      rain.geometry.setDrawRange(0, q.rain * 2);
+      if (dome.material.defines.OCTAVES !== q.octaves) { dome.material.defines.OCTAVES = q.octaves; dome.material.needsUpdate = true; }
+    },
+    /** after a lost WebGL context the baked reflection map is blank */
+    restore() { pmrem = envTarget = null; envDirty = true; },
     update(dt, camPos) {
       clock = (clock + dt) % 3600;
       time.step(dt);

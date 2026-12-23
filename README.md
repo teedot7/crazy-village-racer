@@ -1,4 +1,4 @@
-# Village Racer
+# Crazy Village Racer
 
 A racing game around Crazies Hill and Cockpole Green, built from real map data. It runs in the browser with no build step.
 
@@ -13,6 +13,20 @@ node server.mjs
 Then open http://localhost:5174.
 
 Street View mode is optional and needs your own Google Maps key: copy `config.example.js` to `config.local.js` and put the key in there. That file is ignored by git, so the key never gets uploaded.
+
+## Play on a phone
+
+Put the phone on the same Wi-Fi as your computer, then run:
+
+```
+node server.mjs --lan
+```
+
+Open one of the addresses it prints in the phone's browser, and turn the phone sideways. Windows may show a firewall prompt the first time: allow Node.js on private networks.
+
+With `--lan`, anyone on the network can load the game. Your Google Maps key is only ever sent to this computer, so Street View is not available on the phone.
+
+The Graphics setting is Auto by default, which picks the faster, plainer picture on phones and tablets.
 
 ## What's where
 

@@ -95,7 +95,7 @@ export function createEffects(scene, world) {
   points.onBeforeRender = renderer => { const rt = renderer.getRenderTarget(); uniforms.uScale.value = (rt ? rt.height : renderer.getDrawingBufferSize(bufSize).y) * 0.5; };
   scene.add(points);
 
-  let light = 1;
+  let light = 1, density = 1, drawn = false;
   function emit(k, x, y, z, vx, vy, vz) {
     const i = next, j = i * 3;
     next = (next + 1) % MAX;
@@ -190,7 +190,7 @@ export function createEffects(scene, world) {
 
   // fractional emission: returns how many to spawn this frame
   function due(c, key, rate, dt) {
-    c[key] += rate * dt;
+    c[key] += rate * density * dt;
     const n = c[key] | 0;
     c[key] -= n;
     return n;
@@ -250,7 +250,7 @@ export function createEffects(scene, world) {
     if (state.hit > 0.15 && c.hitWait <= 0) {
       c.hitWait = 0.12;
       const power = Math.min(state.hit, 8);
-      const n = 10 + Math.min(30, power * 8 | 0);
+      const n = (10 + Math.min(30, power * 8 | 0)) * density | 0;
       const hx = state.x + f.x * (state.speed >= 0 ? 1.6 : -1.6);
       const hz = state.z + f.z * (state.speed >= 0 ? 1.6 : -1.6);
       for (let i = 0; i < n; i++) {
@@ -286,7 +286,11 @@ export function createEffects(scene, world) {
       }
     }
     for (let i = 0; i < cars.length; i++) carFx(cars[i].state, dt, camera, wet);
-    for (let i = 0; i < attrs.length; i++) attrs[i].needsUpdate = true;
+    // nothing to upload while the pool is empty (and has already been uploaded empty)
+    let live = false;
+    for (let i = 0; i < MAX && !live; i++) live = alpha[i] > 0;
+    if (live || drawn) for (let i = 0; i < attrs.length; i++) attrs[i].needsUpdate = true;
+    drawn = live;
     flushSkids();
   }
 
@@ -299,5 +303,5 @@ export function createEffects(scene, world) {
   }
 
   /** 1 = daylight; lower dims smoke, dust and spray */
-  return { update, clear, setLight(v) { light = v; } };
+  return { update, clear, setLight(v) { light = v; }, setDensity(v) { density = v; } };
 }

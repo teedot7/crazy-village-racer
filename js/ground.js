@@ -15,6 +15,7 @@ const GRASS = 0x6b7a3c;
 const FIELDS = [[0x7a5f43, 1], [0x6f5840, 1], [0x7c8444, 2], [0xa89656, 2], [0xb3a06a, 3], [0xa89868, 3], [0x71803e, 0], [0x8a8a4a, 0]];
 
 // ---- procedural textures ----------------------------------------------------
+const sharp = new Set(); // the textures filtered anisotropically, so quality can turn that down
 function setup(t, srgb, nearest) {
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.magFilter = nearest ? THREE.NearestFilter : THREE.LinearFilter;
@@ -22,6 +23,7 @@ function setup(t, srgb, nearest) {
   t.generateMipmaps = true; t.anisotropy = nearest ? 1 : 8;
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
   t.needsUpdate = true;
+  if (!nearest) sharp.add(t);
   return t;
 }
 const dataTex = (data, w, h, srgb, nearest) => setup(new THREE.DataTexture(data, w, h, THREE.RGBAFormat), srgb, nearest);
@@ -380,6 +382,24 @@ class Buf {
     const m = new THREE.Mesh(g, mat); m.name = name; m.receiveShadow = true; m.matrixAutoUpdate = false;
     return m;
   }
+  /** the same surface cut into square tiles sharing one set of vertices, so what is behind the camera is not drawn */
+  tiles(mat, name, size = 320) {
+    const whole = this.mesh(mat, name), all = whole.geometry, cells = new Map(), p = this.p, id = this.i;
+    for (let k = 0; k < id.length; k += 3) {
+      const key = Math.floor(p[id[k] * 3] / size) + ',' + Math.floor(p[id[k] * 3 + 2] / size);
+      let c = cells.get(key); if (!c) cells.set(key, c = []);
+      c.push(id[k], id[k + 1], id[k + 2]);
+    }
+    return [...cells.values()].map(index => {
+      const g = new THREE.BufferGeometry(), box = new THREE.Box3(), v = new THREE.Vector3();
+      for (const n in all.attributes) g.setAttribute(n, all.attributes[n]);
+      g.setIndex(index);
+      for (const i of index) box.expandByPoint(v.fromArray(p, i * 3));
+      g.boundingBox = box; g.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+      const m = new THREE.Mesh(g, mat); m.name = name; m.receiveShadow = true; m.matrixAutoUpdate = false;
+      return m;
+    });
+  }
 }
 
 function densify(pts, seg) {
@@ -688,6 +708,7 @@ function buildTerrain(world, mat) {
     add(geometry(index, box));
   }
 
+  let reach = 1;
   /** pick each chunk's stride from its distance to the camera (with hysteresis) */
   function update(eye) {
     for (let n = 0; n < blocks.length; n++) {
@@ -696,8 +717,8 @@ function buildTerrain(world, mat) {
       for (let m = 0; m < own.length; m++) {
         const c = own[m], d = c.box.distanceToPoint(eye);
         let l = c.level;
-        while (l < RANGE.length && d > RANGE[l] * 1.08) l++;
-        while (l > 0 && d < RANGE[l - 1] * .92) l--;
+        while (l < RANGE.length && d > RANGE[l] * reach * 1.08) l++;
+        while (l > 0 && d < RANGE[l - 1] * reach * .92) l--;
         if (l !== c.level) { c.level = l; c.mesh.geometry = c.geo[l]; }
         if (l < RANGE.length) far = false;
       }
@@ -705,7 +726,7 @@ function buildTerrain(world, mat) {
       for (let m = 0; m < own.length; m++) own[m].mesh.visible = !far;
     }
   }
-  return { object, update, heightAt };
+  return { object, update, heightAt, setReach(v) { reach = v; } };
 }
 
 /** polygon draped on the terrain, split until edges are short */
@@ -800,7 +821,7 @@ function buildCircuit(world, c, M, ground) {
   }
   for (let k = 0; k < 22; k++) tri(on(k / 22, -.85, .5), on((k + .9) / 22, -.85, .5), on((k + .45) / 22, -1.4, .5), colours[k % colours.length]);
 
-  g.add(verge.mesh(M.verge, 'circuit-verge'), tar.mesh(M.circuit, 'tarmac'), paint.mesh(M.paint, 'paint'), gantry.mesh(M.solid, 'gantry'));
+  g.add(...verge.tiles(M.verge, 'circuit-verge'), ...tar.tiles(M.circuit, 'tarmac'), paint.mesh(M.paint, 'paint'), gantry.mesh(M.solid, 'gantry'));
   if (sign.count) g.add(sign.mesh(M.sign, 'chevrons'));
   return g;
 }
@@ -856,7 +877,7 @@ export function createGround(world, circuit) {
     }
   }
   for (const [buf, mat, name] of [[water, M.water, 'water'], [dirt, M.dirt, 'dirt'], [verge, M.verge, 'verge'], [grit, M.gravel, 'gravel'], [road, M.asphalt, 'asphalt'], [line, M.line, 'line']])
-    if (buf.count) group.add(buf.mesh(mat, name));
+    if (buf.count) group.add(...buf.tiles(mat, name));
 
   let current = null, id = null;
   function setCircuit(c) {
@@ -868,5 +889,9 @@ export function createGround(world, circuit) {
   setCircuit(circuit);
   /** 0 = dry .. 1 = soaked: darker, shinier, standing water */
   function setWet(v) { wet.value = clamp(+v || 0, 0, 1); }
-  return { group, setCircuit, setWet, update: terrain.update };
+  function setQuality(q) {
+    terrain.setReach(q.lod);
+    for (const t of sharp) if (t.anisotropy !== q.aniso) { t.anisotropy = q.aniso; t.needsUpdate = true; }
+  }
+  return { group, setCircuit, setWet, setQuality, update: terrain.update };
 }

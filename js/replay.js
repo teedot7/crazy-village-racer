@@ -84,7 +84,9 @@ export function createReplay(){
 const CSS=`body.hide-ui *{visibility:hidden!important}
 body.hide-ui .vr-photo-canvas,body.hide-ui .vr-photo,body.hide-ui .vr-photo *{visibility:visible!important}
 .vr-photo{position:fixed;top:10px;right:10px;z-index:50;display:flex;gap:6px;align-items:center;font:600 13px system-ui,sans-serif;color:#fff;text-shadow:0 1px 3px #000}
-.vr-photo button{font:inherit;color:#fff;background:rgba(20,24,16,.65);border:1px solid rgba(255,255,255,.35);border-radius:8px;padding:8px 14px;cursor:pointer}`;
+.vr-photo button{font:inherit;color:#fff;background:rgba(20,24,16,.65);border:1px solid rgba(255,255,255,.35);border-radius:8px;padding:8px 14px;cursor:pointer}
+body.touch .vr-photo{top:calc(10px + env(safe-area-inset-top));right:calc(10px + env(safe-area-inset-right));left:calc(10px + env(safe-area-inset-left));justify-content:flex-end;flex-wrap:wrap;pointer-events:none;-webkit-user-select:none;user-select:none}
+body.touch .vr-photo button{pointer-events:auto;min-width:64px;min-height:44px;touch-action:manipulation}`;
 const MOVE=['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','ShiftLeft','ShiftRight','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'];
 
 export function createPhotoMode(camera,dom,renderer){
@@ -120,7 +122,7 @@ export function createPhotoMode(camera,dom,renderer){
   if(doc){
    if(!doc.getElementById('vr-photo-css')){const s=doc.createElement('style');s.id='vr-photo-css';s.textContent=CSS;doc.head.appendChild(s)}
    bar=doc.createElement('div');bar.className='vr-photo';
-   const label=doc.createElement('span');label.textContent='Drag to look · WASD QE to fly · wheel zoom';
+   const label=doc.createElement('span');label.textContent=doc.body.classList.contains('touch')?'Drag to look, two fingers to move':'Drag to look · WASD QE to fly · wheel zoom';
    const shoot=doc.createElement('button');shoot.textContent='Snap';shoot.onclick=()=>snap();
    const quit=doc.createElement('button');quit.textContent='Done';quit.onclick=()=>exit();
    bar.append(label,shoot,quit);doc.body.appendChild(bar);
@@ -150,7 +152,7 @@ export function createPhotoMode(camera,dom,renderer){
   const canvas=renderer?.domElement;if(!canvas)return false;
   if(scene)renderer.render(scene,camera);
   canvas.toBlob(blob=>{if(!blob)return;const url=URL.createObjectURL(blob),a=globalThis.document.createElement('a');
-   a.href=url;a.download=`village-racer-${new Date().toISOString().slice(0,19).replace(/:/g,'-')}.png`;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)},'image/png');
+   a.href=url;a.download=`crazy-village-racer-${new Date().toISOString().slice(0,19).replace(/:/g,'-')}.png`;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)},'image/png');
   return true}
 
  return{enter,exit,update,snap,on(type,fn){subs[type]?.push(fn)},get active(){return active}};

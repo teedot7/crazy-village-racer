@@ -207,6 +207,7 @@ export function createEditor(root,{world,router}){
   nameIn.addEventListener('change',rebuild,o);lapsIn.addEventListener('change',rebuild,o);
   window.addEventListener('keydown',key,{...o,capture:true});window.addEventListener('resize',resize,o);
   dpr=window.devicePixelRatio||1;view.w=box.clientWidth||window.innerWidth;view.h=box.clientHeight||window.innerHeight;
+  hint.textContent=document.body.classList?.contains('touch')?'Tap a lane to drop a point. Hold a point to remove it':'Click a lane to drop your first point';
   const home=world.pois.find(p=>p.name==='Crazies Hill');
   view=wps.length>1?fitView(def.pts||wps,view.w,view.h,view.w>700?180:40):{...view,cx:home?.p[0]??0,cz:home?.p[1]??0,s:clamp(view.w/1400,.4,1.2)};
   resize();rebuild();cv.focus?.({preventScroll:true})}

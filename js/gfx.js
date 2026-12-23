@@ -75,7 +75,7 @@ export function createGfx(renderer, scene, camera) {
   function allocate() {
     main?.dispose();
     main = null;
-    if (!quality.post) return;
+    if (!quality.post) { for (const m of mips) m.dispose(); return; } // three re-creates them if post comes back
     main = makeTarget(quality.samples, true);
     main.setSize(width, height);
     let w = width, h = height;
@@ -91,8 +91,9 @@ export function createGfx(renderer, scene, camera) {
   const gfx = {
     enabled: true,
     resize(w, h, ratio = 1) {
-      width = Math.max(4, Math.floor(w * ratio));
-      height = Math.max(4, Math.floor(h * ratio));
+      const nw = Math.max(4, Math.floor(w * ratio)), nh = Math.max(4, Math.floor(h * ratio));
+      if (nw === width && nh === height && (main || !quality.post)) return;
+      width = nw; height = nh;
       allocate();
     },
     setQuality(name) {

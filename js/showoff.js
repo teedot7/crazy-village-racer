@@ -10,7 +10,10 @@ const load=(k,d)=>{try{const v=JSON.parse(globalThis.localStorage.getItem(k));re
 const save=(k,v)=>{try{globalThis.localStorage.setItem(k,JSON.stringify(v))}catch{}};
 const CSS=`.vr-so{position:absolute;left:14px;top:34%;pointer-events:none;font:600 13px system-ui,sans-serif;color:#fff;text-shadow:0 1px 3px #000;z-index:6;max-width:190px}
 .vr-so div{display:none;background:rgba(20,24,16,.55);border-radius:8px;padding:4px 9px;margin-bottom:5px;width:max-content}
-.vr-so div.on{display:block}.vr-so b{color:#ffd34d;font-size:19px}.vr-so .lost b{color:#ff7a5c}`;
+.vr-so div.on{display:block}.vr-so b{color:#ffd34d;font-size:19px}.vr-so .lost b{color:#ff7a5c}
+body.touch .vr-so{left:calc(10px + env(safe-area-inset-left));top:calc(300px + env(safe-area-inset-top))}
+@media (max-width:700px),(max-height:500px){body.touch .vr-so{top:calc(166px + env(safe-area-inset-top));font-size:12px}body.touch .vr-so b{font-size:15px}body.touch .vr-so div{margin-bottom:3px;padding:3px 8px}}
+@media (orientation:portrait) and (max-width:600px){body.touch .vr-so{top:calc(228px + env(safe-area-inset-top))}}`;
 
 function segments(world,kinds){const out=[];for(const r of world.roads){if(!kinds.includes(r.kind))continue;for(let i=1;i<r.pts.length;i++){const a=r.pts[i-1],b=r.pts[i],len=Math.hypot(b[0]-a[0],b[1]-a[1]);if(len>0.5)out.push({r,a,b,len,tx:(b[0]-a[0])/len,tz:(b[1]-a[1])/len})}}return out}
 

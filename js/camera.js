@@ -10,7 +10,10 @@ const SEAT={x:0.35,y:1.15,z:0.1},BONNET={x:0,y:1.12,z:-0.75};
 export function createCameraRig(camera,domElement,world){
  const hasWin=typeof window!=='undefined',hasDoc=typeof document!=='undefined';
  const calm=hasWin&&window.matchMedia?window.matchMedia('(prefers-reduced-motion: reduce)'):null;
- const offs=[],listen=(t,type,fn)=>{if(!t||!t.addEventListener)return;t.addEventListener(type,fn);offs.push(()=>t.removeEventListener(type,fn))};
+ const offs=[],listen=(t,type,fn,cap)=>{if(!t||!t.addEventListener)return;t.addEventListener(type,fn,cap);offs.push(()=>t.removeEventListener(type,fn,cap))};
+ const coarse=hasWin&&window.matchMedia?window.matchMedia('(pointer:coarse)'):null;
+ let touched=false;
+ if(hasWin)listen(window,'pointerdown',e=>{touched=e.pointerType==='touch'},true);
  const eye=new THREE.Vector3(),target=new THREE.Vector3(),carQ=new THREE.Quaternion(),lookQ=new THREE.Quaternion(),euler=new THREE.Euler(0,0,0,'YXZ');
  // critically damped springs: value and velocity
  const yaw={x:0,v:0},height={x:0,v:0},dist={x:0,v:0};
@@ -114,7 +117,7 @@ export function createCameraRig(camera,domElement,world){
   setMode(m){if(!MODES.includes(m)||m===mode)return;mode=m;fresh=true;look.yaw=look.pitch=0;if(last)update(last,0)},
   cycle(){rig.setMode(MODES[(MODES.indexOf(mode)+1)%MODES.length]);return mode},
   get active(){return active},
-  set active(v){active=!!v;if(!active){drag=null;right=false;unlock()}else if(domElement)lock()},
+  set active(v){active=!!v;if(!active){drag=null;right=false;unlock()}else if(domElement&&!touched&&!coarse?.matches)lock()},
   snap(state){fresh=true;look.yaw=look.pitch=0;look.idle=9;shake=0;update(state,0)},
   dispose(){unlock();for(const off of offs)off();offs.length=0;if(domElement&&domElement.style)domElement.style.touchAction=oldTouchAction}
  };

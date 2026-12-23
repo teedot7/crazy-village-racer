@@ -21,3 +21,16 @@
 .ed-profile{height:48px}
 .ed-hint{white-space:normal;text-align:center;width:max-content;max-width:90%}
 }
+.touch .ed{-webkit-tap-highlight-color:transparent}
+.touch .ed button{min-height:44px;min-width:44px;touch-action:manipulation}
+.touch .ed-panel{overscroll-behavior:contain}
+.touch .ed-panel input{font-size:16px;min-height:44px}
+.touch .ed-hint{top:calc(58px + env(safe-area-inset-top))}
+@media (max-width:700px){
+.touch .ed-panel{left:calc(6px + env(safe-area-inset-left));right:calc(6px + env(safe-area-inset-right));bottom:calc(22px + env(safe-area-inset-bottom));max-height:45%}
+}
+@media (orientation:landscape) and (max-height:500px){
+.touch .ed-panel{top:calc(6px + env(safe-area-inset-top));right:calc(6px + env(safe-area-inset-right));bottom:calc(6px + env(safe-area-inset-bottom));left:auto;width:250px;max-height:none;padding:8px}
+.touch .ed-profile{height:48px}
+.touch .ed-hint{left:calc((100% - 260px)/2);white-space:normal;text-align:center;width:max-content;max-width:calc(100% - 340px)}
+}

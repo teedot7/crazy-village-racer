@@ -284,6 +284,13 @@ const CSS = `
 .vg-sw button.sel{border-color:#fff;box-shadow:0 0 0 3px #c8102e}
 .vg-btn{font:bold 16px system-ui,sans-serif;cursor:pointer;border:3px solid #f3ead2;border-radius:8px;padding:10px 20px;background:transparent;color:#f3ead2}
 .vg-btn.go{background:#c8102e}
+body.touch .vg{-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+body.touch .vg-panel{width:calc(100% - 16px - env(safe-area-inset-left) - env(safe-area-inset-right));max-width:960px;max-height:calc(100% - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom))}
+body.touch .vg-cards{overscroll-behavior:contain}
+body.touch .vg-sw button{width:44px;height:44px}
+body.touch .vg-btn{min-height:44px;touch-action:manipulation}
+@media (max-width:500px){body.touch .vg-panel{padding:10px}body.touch .vg-cards{grid-template-columns:repeat(2,minmax(0,1fr))}body.touch .vg-foot .vg-btn{flex:1}body.touch .vg-sw{flex-basis:100%}}
+@media (max-height:500px){body.touch .vg-panel{padding:8px 10px}body.touch .vg p,body.touch .vg-card small{display:none}body.touch .vg h2{margin-bottom:4px}body.touch .vg-foot{margin-top:8px;gap:8px}body.touch .vg-sw{gap:4px}body.touch .vg-sw button{width:40px;height:44px;border-radius:12px}}
 `;
 const COLORS = ['#c8102e', '#1d4e89', '#1f6b45', '#f2b705', '#f3ead2', '#222629', '#e8641b', '#7a3e9d'];
 const STATS = [
@@ -362,7 +369,8 @@ export function createGarageUI(root, { carTypes }) {
   function open({ garage, currentId, color: current } = {}) {
     numeric = typeof current === 'number';
     title.textContent = garage?.name || 'Village Garage';
-    sub.textContent = (garage?.place ? garage.place + ' garage. ' : '') + 'Pick your motor. Arrows choose, Enter drives, Escape leaves.';
+    const tap = document.body.classList?.contains('touch');
+    sub.textContent = (garage?.place ? garage.place + ' garage. ' : '') + (tap ? 'Pick your motor, then tap Drive this.' : 'Pick your motor. Arrows choose, Enter drives, Escape leaves.');
     buildSwatches(current);
     if (!isOpen) window.addEventListener('keydown', onKey, true);
     isOpen = true; wrapEl.classList.add('open');

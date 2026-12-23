@@ -4,8 +4,12 @@ const KEY='villageRacer.ui';
 const COLOURS=['#c4161c','#1f5c3a','#1d4e89','#f2c200','#f4eedc','#1b1b1b','#e4701e','#6b3f8f'];
 const CHOICES={rivals:[0,1,2,3,4,5,6,7].map(n=>[n,String(n)]),level:BOT_LEVELS.map(b=>[b.id,b.name]),
  laps:[1,2,3,4,5,6,8,10].map(n=>[n,String(n)]),mode:[['race','Race'],['time','Time trial'],['free','Free drive']],view:[['3d','3D village'],['streetview','Street View']],
- time:[['day','Day'],['sunset','Sunset'],['night','Night']],weather:[['clear','Clear'],['rain','Rain'],['fog','Fog']]};
-const LABELS={rivals:'Rivals',level:'Rival drivers',laps:'Laps',mode:'Event',view:'View',time:'Time of day',weather:'Weather'};
+ time:[['day','Day'],['sunset','Sunset'],['night','Night']],weather:[['clear','Clear'],['rain','Rain'],['fog','Fog']],
+ quality:[['auto','Auto'],['fast','Fast'],['pretty','Pretty']],steer:[['slide','Slide pad'],['buttons','Buttons']],autoGo:[[false,'Hold'],[true,'Automatic']]};
+const LABELS={rivals:'Rivals',level:'Rival drivers',laps:'Laps',mode:'Event',view:'View',time:'Time of day',weather:'Weather',quality:'Graphics',steer:'Steering',autoGo:'Go pedal'};
+const SETTINGS=['quality','steer','autoGo'],TOUCH_ONLY=['steer','autoGo'];
+// messages from the game that name keys a phone does not have
+const TOUCH_WORDS=[['Press Esc to jump','Tap II to jump'],['Press R to go back','Tap \u21BA to go back'],['press Esc to stop','tap Stop to finish']];
 
 function h(tag,cls,text,parent){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;if(parent)parent.appendChild(e);return e}
 function btn(cls,text,parent,fn){const b=h('button',cls,text,parent);b.type='button';b.addEventListener('click',fn);return b}
@@ -16,29 +20,37 @@ export function createUI(root,{world,carTypes,getRecords}){
  const link=document.createElement('link');link.rel='stylesheet';link.href=new URL('./ui.css',import.meta.url).href;document.head.appendChild(link);
  const ui=h('div','vr',null,root),handlers={};
  const emit=(type,v)=>(handlers[type]||[]).forEach(f=>f(v));
- const sel={circuitId:null,carId:null,color:COLOURS[0],laps:null,rivals:3,level:BOT_LEVELS[2].id,mode:'race',view:'3d',time:'sunset',weather:'clear',muted:false,music:true,...store()};
- let circuits=[],cars=carTypes||[],mapCircuit=null,view=sel.view;
+ const sel={circuitId:null,carId:null,color:COLOURS[0],laps:null,rivals:3,level:BOT_LEVELS[2].id,mode:'race',view:'3d',time:'sunset',weather:'clear',quality:'auto',steer:'slide',autoGo:false,muted:false,music:true,...store()};
+ let circuits=[],cars=carTypes||[],mapCircuit=null,view=sel.view,isTouch=false;
 
  /* ---------- menu ---------- */
  const menu=h('section','vr-menu vr-hidden',null,ui);menu.setAttribute('aria-label','Main menu');
- const head=h('header','vr-head',null,menu);h('h1',null,'Village Racer',head);h('p','vr-sub','Crazies Hill & Cockpole Green Grand Fête',head);
+ const head=h('header','vr-head',null,menu);h('h1',null,'Crazy Village Racer',head);h('p','vr-sub','Crazies Hill & Cockpole Green Grand Fête',head);
  const tracksBox=h('div','vr-panel vr-tracks',null,menu);h('h2',null,'Choose your circuit',tracksBox);const trackList=h('div','vr-tracklist',null,tracksBox);
  const carBox=h('div','vr-panel vr-cars',null,menu);h('h2',null,'Your motor',carBox);
  const carList=h('div','vr-carlist',null,carBox),blurb=h('p','vr-blurb',null,carBox),stats=h('div','vr-stats',null,carBox),swatches=h('div','vr-swatches',null,carBox);
  const optBox=h('div','vr-panel vr-opts',null,menu);h('h2',null,'Race card',optBox);const selects={};
- for(const k in CHOICES){const l=h('label',null,null,optBox);h('span',null,LABELS[k],l);const s=h('select',null,null,l);selects[k]=s;
-  for(const[v,t]of CHOICES[k]){const o=h('option',null,t,s);o.value=v}
-  s.addEventListener('change',()=>{sel[k]=['rivals','laps'].includes(k)?+s.value:s.value;if(k==='mode')syncMode();save()})}
+ const settingSelects=[];
+ function makeSelect(k,parent){const l=h('label',TOUCH_ONLY.includes(k)?'vr-touchonly':null,null,parent);h('span',null,LABELS[k],l);const s=h('select',null,null,l);
+  for(const[v,t]of CHOICES[k]){const o=h('option',null,t,s);o.value=String(v)}
+  if(SETTINGS.includes(k))settingSelects.push([k,s]);
+  s.addEventListener('change',()=>{const v=s.value;sel[k]=k==='autoGo'?v==='true':['rivals','laps'].includes(k)?+v:v;if(k==='mode')syncMode();save();
+   if(SETTINGS.includes(k)){syncSettings();emit('setting',{key:k,value:sel[k]})}});
+  return s}
+ const syncSettings=()=>{for(const[k,s]of settingSelects)s.value=String(sel[k])};
+ for(const k in CHOICES)selects[k]=makeSelect(k,optBox);
  const keyNote=h('p','vr-blurb','Real Street View photos need your own Google Maps key in the file village-racer/config.local.js. Until then the race runs in 3D.',optBox);
  const foot=h('footer','vr-foot',null,menu);
  const help=h('details','vr-help',null,foot);h('summary',null,'Controls',help);
- const dl=h('dl',null,null,help);
+ const dl=h('dl','vr-keys',null,help),taps=h('dl','vr-touchonly',null,help);
+ for(const[k,v]of[['Slide pad / arrows','Steer'],['GO','Accelerate'],['BRAKE','Brake, then reverse'],['DRIFT','Handbrake drift: slide up from GO'],['BOOST','Boost'],['II','Pause'],['CAM','Change camera'],['\u21BA','Reset car to road'],['HORN','Horn'],['Drag the view','Look around'],['Gamepad','Works too']]){h('dt',null,k,taps);h('dd',null,v,taps)}
  for(const[k,v]of[['↑ / W','Accelerate'],['↓ / S','Brake, then reverse'],['← → / A D','Steer'],['Space','Handbrake drift'],['Shift','Boost'],['C','Change camera: outside, far, inside, bonnet'],['Hold right click','Look around'],['F','Fill up at a fuel pump'],['V','3D / Street View'],['R','Reset car'],['H','Horn'],['Q / E / X','Left, right, hazard lights'],['M','Mute'],['Esc / P','Pause'],['Touch & gamepad','On-screen buttons or pad']]){h('dt',null,k,dl);h('dd',null,v,dl)}
  const go=mode=>{if(!sel.circuitId)return;save();view=sel.view;applyView();
   emit('start',{circuitId:sel.circuitId,carId:sel.carId,color:sel.color,laps:sel.laps,rivals:mode==='race'?sel.rivals:0,levelId:sel.level,mode,view:sel.view,time:sel.time,weather:sel.weather})};
- btn('vr-start','Start your engines',foot,()=>go(sel.mode));
- btn('vr-start vr-free','Free drive',foot,()=>go('free')).title='No race and no clock: explore the whole village';
- btn('vr-btn','Championship and shop',foot,()=>emit('career'));
+ const goRow=h('div','vr-go',null,foot);
+ btn('vr-start','Start your engines',goRow,()=>go(sel.mode));
+ btn('vr-start vr-free','Free drive',goRow,()=>go('free')).title='No race and no clock: explore the whole village';
+ btn('vr-btn','Championship and shop',goRow,()=>emit('career'));
  h('small','vr-attrib','© OpenStreetMap contributors. Contains Environment Agency information © Environment Agency and/or database right. Contains OS data © Crown copyright and database right 2026',foot);
 
  const save=()=>store(sel);
@@ -88,6 +100,8 @@ export function createUI(root,{world,carTypes,getRecords}){
  function syncToggles(){for(const[m,u]of toggles){m.textContent=sel.muted?'Sound off':'Sound on';m.setAttribute('aria-pressed',sel.muted);u.textContent=sel.music?'Music on':'Music off';u.setAttribute('aria-pressed',sel.music)}}
  function flip(key){sel[key]=!sel[key];save();syncToggles();emit('setting',{key,value:sel[key]})}
  addToggles(top);btn('vr-mini','Pause',top,()=>{showPause(true);emit('setting',{key:'paused',value:true})});
+ const rotate=h('div','vr-rotate',null,hud);h('span',null,'Turn your phone sideways for a better view',rotate);
+ btn('vr-mini','OK',rotate,()=>rotate.classList.add('vr-hidden')).setAttribute('aria-label','Dismiss');
  const count=h('div','vr-count vr-hidden',null,ui),toastBox=h('div','vr-toasts',null,ui);toastBox.setAttribute('aria-live','polite');
 
  const last={};
@@ -128,7 +142,7 @@ export function createUI(root,{world,carTypes,getRecords}){
 
  /* ---------- overlays ---------- */
  function overlay(label){const o=h('section','vr-overlay vr-hidden',null,ui);o.setAttribute('role','dialog');o.setAttribute('aria-label',label);return[o,h('div','vr-panel vr-box',null,o)]}
- const[pause,pbox]=overlay('Paused');h('h2',null,'Tea break',pbox);
+ const[pause,pbox]=overlay('Paused');pbox.classList.add('vr-pausebox');h('h2',null,'Tea break',pbox);
  const resumeBtn=btn('vr-start','Resume',pbox,()=>{showPause(false);emit('resume')});
  const goBox=h('div','vr-places vr-hidden',null,pbox);
  /** free drive only: buttons that take the car straight to a place. null hides them */
@@ -138,6 +152,7 @@ export function createUI(root,{world,carTypes,getRecords}){
  btn('vr-btn','Reset car to road',pbox,()=>{showPause(false);emit('reset');emit('resume')});
  btn('vr-btn','Photo mode',pbox,()=>{showPause(false);emit('photo')});
  btn('vr-btn','Quit to menu',pbox,()=>{showPause(false);emit('quit')});
+ const touchBox=h('div','vr-touchonly vr-padset',null,pbox);for(const k of TOUCH_ONLY)makeSelect(k,touchBox);
  addToggles(h('div','vr-row',null,pbox));
  function showPause(on){pause.classList.toggle('vr-hidden',!on);if(on)resumeBtn.focus()}
 
@@ -157,14 +172,17 @@ export function createUI(root,{world,carTypes,getRecords}){
  let countTimer=0;
  function showCount(n){clearTimeout(countTimer);count.textContent=n>0?n:'GO!';count.classList.toggle('go',!(n>0));count.classList.remove('vr-hidden');count.style.animation='none';void count.offsetWidth;count.style.animation='';
   countTimer=setTimeout(()=>count.classList.add('vr-hidden'),900)}
- function toast(text){const t=h('div','vr-toast',text,toastBox);while(toastBox.children.length>3)toastBox.firstChild.remove();setTimeout(()=>t.remove(),3000)}
+ function toast(text){if(isTouch)for(const[a,b]of TOUCH_WORDS)text=String(text).replace(a,b);const t=h('div','vr-toast',text,toastBox);while(toastBox.children.length>3)toastBox.firstChild.remove();setTimeout(()=>t.remove(),3000)}
  function applyView(){ui.classList.toggle('vr-street',view==='streetview')}
 
- syncToggles();
+ syncToggles();syncSettings();
  return{setPlaces,
+  get options(){return{steer:sel.steer==='buttons'?'buttons':'slide',autoGo:sel.autoGo===true,quality:sel.quality==='fast'||sel.quality==='pretty'?sel.quality:'auto'}},
+  setTouch(on){isTouch=!!on;document.body.classList.toggle('touch',isTouch)},
   showMenu(opts={}){circuits=opts.circuits||world?.circuits||[];cars=opts.cars||carTypes||[];
    const s=opts.settings||{};for(const k in s)if(k in sel&&s[k]!=null&&store()[k]===undefined)sel[k]=s[k];
-   for(const k in CHOICES)if(k!=='laps'){selects[k].value=sel[k];if(selects[k].selectedIndex<0){selects[k].selectedIndex=0;sel[k]=CHOICES[k][0][0]}}
+   for(const k in CHOICES)if(k!=='laps'){selects[k].value=String(sel[k]);if(selects[k].selectedIndex<0){selects[k].selectedIndex=0;sel[k]=CHOICES[k][0][0]}}
+   syncSettings();
    keyNote.classList.toggle('vr-hidden',!!opts.hasMapsKey);renderTracks();renderCars();syncMode();syncToggles();
    const c=circuits.find(c=>c.id===sel.circuitId)||circuits[0];
    if(c){const changed=c.id!==sel.circuitId;pickTrack(c,changed)}else sel.circuitId=null;

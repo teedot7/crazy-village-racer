@@ -1,7 +1,8 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Village Racer</title>
-<style>html,body{margin:0;height:100%;overflow:hidden;background:#cfe0d2;font-family:system-ui,sans-serif}#sv,#game,#ui{position:fixed;inset:0}#game canvas{display:block;width:100%;height:100%}#sv{z-index:0}#game{z-index:1}#ui{z-index:5;pointer-events:none}body.street #game{pointer-events:none}body.photo #ui>.vr{display:none}</style>
-<script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
+<meta name="theme-color" content="#14402a"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Crazy Village Racer</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;-webkit-text-size-adjust:100%;text-size-adjust:100%;background:#cfe0d2;font-family:system-ui,sans-serif}body{height:100dvh}#sv,#game,#ui{position:fixed;inset:0}#game canvas{display:block;width:100%;height:100%}#sv{z-index:0}#game{z-index:1}#ui{z-index:5;pointer-events:none}body.street #game{pointer-events:none}body.photo #ui>.vr{display:none}</style>
+<script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
 <script src="config.local.js"></script></head>
 <body><div id="sv"></div><div id="game"></div><div id="ui"></div><script type="module" src="js/main.js"></script></body></html>

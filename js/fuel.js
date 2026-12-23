@@ -248,6 +248,13 @@ const CSS = `
 .vf-bar{width:100%;height:10px;border-radius:5px;background:rgba(243,234,210,.25);overflow:hidden}
 .vf-bar i{display:block;height:100%;width:100%;background:#7dffb0;transform-origin:left}
 .vf-btn{pointer-events:auto;font:700 15px system-ui,sans-serif;background:#c8102e;color:#fff;border:2px solid #f3ead2;border-radius:10px;padding:10px 24px;cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+body.touch .vf{bottom:calc(10px + env(safe-area-inset-bottom));min-width:0;width:270px;gap:4px;padding:6px 12px 8px}
+body.touch .vf-btn{min-height:44px;padding:8px 24px}
+body.touch .vf-title{font-size:14px}
+body.touch .vf-read{font-size:17px}
+body.street.touch .vf{bottom:calc(34px + env(safe-area-inset-bottom))}
+@media (orientation:portrait) and (max-width:600px){body.touch .vf{bottom:calc(184px + env(safe-area-inset-bottom))}body.street.touch .vf{bottom:calc(204px + env(safe-area-inset-bottom))}}
+body.touch #ui:has(.vr-menu:not(.vr-hidden),.vr-overlay:not(.vr-hidden)) .vf{display:none}
 `;
 
 function makePrompt(root) {
@@ -261,8 +268,9 @@ function makePrompt(root) {
   btn.type = 'button';
   read.append(litres, price); bar.appendChild(fill); box_.append(title, read, bar, btn); root.appendChild(box_);
   const ui = { el: box_, title, litres, price, fill, btn, held: false, shown: false, key: -1, state: '' };
-  const down = e => { e.preventDefault(); e.stopPropagation(); ui.held = true; };
-  const up = () => { ui.held = false; };
+  let finger = null;
+  const down = e => { e.preventDefault(); e.stopPropagation(); ui.held = true; finger = e.pointerId; };
+  const up = e => { if (e?.pointerId === undefined || e.pointerId === finger) ui.held = false; }; // lifting a steering thumb must not stop the pump
   const stop = e => e.stopPropagation();
   const listen = [[btn, 'pointerdown', down], [btn, 'pointerup', up], [btn, 'pointercancel', up], [btn, 'pointerleave', up], [btn, 'contextmenu', down], [btn, 'mousedown', stop], [btn, 'touchstart', stop]];
   if (typeof window !== 'undefined' && window.addEventListener) listen.push([window, 'pointerup', up], [window, 'blur', up]);
@@ -416,17 +424,18 @@ export function createFuel(root, world, garages) {
   function hidePrompt() {
     if (!prompt) return;
     prompt.held = false;
-    if (prompt.shown) { prompt.shown = false; prompt.el.classList.remove('on'); }
+    if (prompt.shown) { prompt.shown = false; prompt.el.classList.remove('on'); document.body?.classList?.remove('vr-atpump'); }
   }
 
   function showPrompt(u, state) {
     if (!prompt) return;
-    if (!prompt.shown) { prompt.shown = true; prompt.key = -1; prompt.state = ''; prompt.el.classList.add('on'); }
+    if (!prompt.shown) { prompt.shown = true; prompt.key = -1; prompt.state = ''; prompt.el.classList.add('on'); document.body?.classList?.add('vr-atpump'); }
+    const tap = document.body?.classList?.contains('touch');
     const e = u.electric, full = state.fuel >= 0.999 && !filling;
-    const mode = (filling ? 'fill' : full ? 'full' : 'ready') + (e ? 'e' : '');
+    const mode = (filling ? 'fill' : full ? 'full' : 'ready') + (e ? 'e' : '') + (tap ? 't' : '');
     if (mode !== prompt.state) {
       prompt.state = mode;
-      prompt.title.textContent = filling ? (e ? 'Charging…' : 'Filling up…') : full ? (e ? 'Battery full' : 'Tank full') : e ? 'Hold F to charge' : 'Hold F to fill up';
+      prompt.title.textContent = filling ? (e ? 'Charging…' : 'Filling up…') : full ? (e ? 'Battery full' : 'Tank full') : tap ? (e ? 'Hold the button to charge' : 'Hold the button to fill up') : e ? 'Hold F to charge' : 'Hold F to fill up';
       prompt.btn.textContent = e ? 'Hold to charge' : 'Hold to fill';
       prompt.btn.style.display = full ? 'none' : '';
     }

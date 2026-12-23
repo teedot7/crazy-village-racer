@@ -27,6 +27,7 @@ import {createReplay,createPhotoMode} from './replay.js';
 import {createGfx} from './gfx.js';
 import {createFuel} from './fuel.js';
 import {createStreetView} from './streetview.js';
+import {pickTier} from './quality.js';
 
 const CARS=[...CAR_TYPES,...EXTRA_CAR_TYPES].map(c=>({...c,phys:{...PHYS[c.id],...c.phys}}));
 const extraIds=new Set(EXTRA_CAR_TYPES.map(c=>c.id));
@@ -52,11 +53,11 @@ async function boot(){
  const step=async(p,t)=>{ui.setLoading(p,t);await paint()};
  await step(.1,'Unrolling the map');
  const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true,powerPreference:'high-performance'});
- renderer.setPixelRatio(Math.min(devicePixelRatio,1.75));host.appendChild(renderer.domElement);
+ host.appendChild(renderer.domElement);
  const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(62,1,.3,3500);
  camera.rotation.order='YXZ';scene.add(camera);
  const gfx=createGfx(renderer,scene,camera);
- const sky=createSky(scene,renderer);
+ const sky=createSky(scene,renderer),rainMesh=scene.getObjectByName('rain');
  const scenery=new THREE.Group();scene.add(scenery);
  await step(.25,'Laying tarmac');const ground=createGround(world,world.circuits[0]);scenery.add(ground.group);
  await step(.45,'Building cottages');const buildings=createBuildings(world);scenery.add(buildings.group);
@@ -73,14 +74,44 @@ async function boot(){
  const bounds=createBounds(world,[...garages.list,...fuel.pumps]);
  let sv=null;
  const allColliders=[...buildings.colliders,...nature.colliders];
+ let street=false,tier=null,ratio=1,sharpest=1,ceiling=1,sized='';
+ // An upright phone would see only a slit of road: widen the lens as the matrix is built, leaving camera.fov to whoever set it.
+ const project=camera.updateProjectionMatrix.bind(camera);
+ camera.updateProjectionMatrix=()=>{const fov=camera.fov;if(input.touch&&!street&&camera.aspect<1)camera.fov=2*Math.atan(Math.tan(fov*Math.PI/360)*Math.min(1.6,camera.aspect**-.6))*180/Math.PI;project();camera.fov=fov};
 
  let S=null,paused=false,phase='menu',acc=0,garageLatch=false,lastCfg=null,menuT=0,frame=0,distance=0,visited=new Set();
  const mirrorRT=new THREE.WebGLRenderTarget(512,170),mirrorCam=new THREE.PerspectiveCamera(28,3,.5,600);
  mirrorRT.texture.wrapS=THREE.RepeatWrapping;mirrorRT.texture.repeat.x=-1;mirrorRT.texture.offset.x=1;
  const mirrorMat=new THREE.MeshBasicMaterial({map:mirrorRT.texture,toneMapped:false});
 
- function resize(){const w=innerWidth,h=innerHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();gfx.resize(w,h,renderer.getPixelRatio())}
- addEventListener('resize',resize);resize();
+ // Sizes come from the page, not innerWidth, which iOS reports late after a rotation.
+ function resize(){const w=host.clientWidth||innerWidth,h=host.clientHeight||innerHeight,pr=renderer.getPixelRatio(),size=w+' '+h+' '+pr;if(size===sized)return;sized=size;
+  renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();gfx.resize(w,h,pr)}
+ addEventListener('resize',resize);visualViewport?.addEventListener('resize',resize);addEventListener('orientationchange',()=>{for(const ms of[100,500])setTimeout(resize,ms)});
+ if(window.ResizeObserver)new ResizeObserver(resize).observe(host);
+
+ function applyTier(t){if(t===tier)return;tier=t;ratio=sharpest=ceiling=Math.min(devicePixelRatio,t.maxRatio);
+  gfx.setQuality(t.post);sky.setQuality(t);ground.setQuality(t);nature.setQuality(t);buildings.setQuality?.(t);effects.setDensity(t.particles);
+  // drawn directly, nothing tone maps the mirror's picture later, so its material has to
+  mirrorRT.setSize(t.mirrorW,t.mirrorH);mirrorMat.toneMapped=t.post==='low';mirrorMat.needsUpdate=true;
+  camera.far=t.far;camera.updateProjectionMatrix();renderer.setPixelRatio(ratio);resize()}
+ function savedOptions(){if(ui.options)return ui.options;try{return JSON.parse(localStorage.getItem('villageRacer.ui'))||{}}catch{return{}}}
+ function applyOptions(){const o=savedOptions();input.setOptions?.({steer:o.steer,autoGo:o.autoGo});applyTier(pickTier(o.quality))}
+ applyOptions();
+ function touched(){ui.setTouch?.(input.touch);camera.updateProjectionMatrix()}
+ input.on('touch',touched);touched();
+
+ /** Phones: fill the screen and turn it sideways. Must run inside the tap that starts a drive; iPhone Safari allows neither. */
+ function immersive(){if(!input.touch)return;try{const d=document.documentElement,full=d.requestFullscreen||d.webkitRequestFullscreen;
+   const turn=()=>{try{screen.orientation?.lock?.('landscape')?.catch(()=>{})}catch{}};
+   if(document.fullscreenElement||document.webkitFullscreenElement||!full)return turn();
+   const p=full.call(d,{navigationUI:'hide'});p?.then?p.then(turn,()=>{}):turn()}catch{}}
+ // Keep the screen on while driving. The browser drops the lock when the page is hidden, so it is asked for again here.
+ let wake=null,waking=false;
+ async function keepAwake(){const want=input.touch&&!document.hidden&&(phase==='drive'&&!paused||phase==='replay');
+  if(waking||want===!!wake||!navigator.wakeLock)return;waking=true;
+  try{if(want){const w=await navigator.wakeLock.request('screen');w.addEventListener('release',()=>{if(wake===w)wake=null});wake=w}else{const w=wake;wake=null;await w.release()}}catch{}
+  waking=false}
 
  function gridFor(circuit){
   // Keep the racing corridor and garage entrances clear, including on custom tracks along bridleways.
@@ -97,10 +128,10 @@ async function boot(){
   const p=S.player;try{S.interior=createInterior(p.state.spec)}catch(e){console.error('Interior failed',e);S.interior=plainInterior()}p.state.spec.eye=S.interior.eye;S.cabin=new THREE.Vector2();scene.add(S.interior.group);S.interior.group.rotation.order='YXZ';
   for(const m of S.interior.mirrors)m.mesh.material=mirrorMat}
  function endSession(){if(!S)return;for(const c of S.cars)disposeTree(c.model.group);if(S.ghost)disposeTree(S.ghost.group);if(S.interior){S.interior.group.removeFromParent();S.interior.dispose()}
-  replay.stop();replay.clear();effects.clear();traffic.reset();showoff.reset();showoff.setActive(false);S=null}
+  replay.stop();replay.clear();input.showStop?.(false);effects.clear();traffic.reset();showoff.reset();showoff.setActive(false);S=null}
 
  async function start(cfg){
-  audio.resume();endSession();lastCfg=cfg;
+  immersive();audio.resume();endSession();lastCfg=cfg;
   const circuit=world.circuits.find(c=>c.id===cfg.circuitId)||world.circuits[0];
   ground.setCircuit(circuit);bounds.setCircuit(circuit);sky.setTime(cfg.time||'sunset');sky.setWeather(cfg.weather||'clear');
   const night=cfg.time==='night';buildings.setNight?.(night);garages.setNight?.(night);fuel.setNight(night);traffic.setNight?.(night);
@@ -118,14 +149,14 @@ async function boot(){
   if(!free){const r=S.race=createRace({circuit,laps:cfg.laps,cars,mode:cfg.mode});
    r.on('count',n=>{ui.showCount(n);audio.play(n?'count':'go')});
    r.on('lap',(e,t)=>{if(e.isPlayer){audio.play('lap');ui.toast('Lap '+fmt(t))}});
-   r.on('cut',e=>{if(e.isPlayer)ui.toast('You cut the course. Press R to go back.')});
+   r.on('cut',e=>{if(e.isPlayer)ui.toast(input.touch?'You cut the course. Pause and reset the car to go back.':'You cut the course. Press R to go back.')});
    r.on('position',(e,old)=>{if(e.isPlayer&&r.phase==='racing'&&e.position<old)ui.toast('Up to P'+e.position)});
    r.on('end',finish)}
   if(cfg.mode==='time'){const g=makeModel({type:me.id,color:'#ffffff',number:0});g.group.traverse(o=>{if(o.isMesh){o.material=new THREE.MeshBasicMaterial({color:0xbfe8ff,transparent:true,opacity:.28,depthWrite:false});o.castShadow=false}});g.group.visible=false;scene.add(g.group);S.ghost=g}
   ui.setPlaces(free?garages.list.map(g=>g.name):null);if(free)putAt(garages.list[0]);
   effects.setLight(cfg.time==='night'?.13:cfg.time==='sunset'?.6:1);fitInterior();showoff.reset();showoff.setActive(true);traffic.setCount(free?12:0);
   ui.hideMenu();ui.showHUD(true);ui.setMode(cfg.view);setPaused(false);phase='drive';garageLatch=false;distance=0;visited=new Set();rig.snap(S.player.state);
-  if(free)ui.toast('Free drive: go anywhere. Press Esc to jump to a place.');
+  if(free)ui.toast('Free drive: go anywhere. '+(input.touch?'Pause':'Press Esc')+' to jump to a place.');
   if(cfg.view==='streetview')await openStreet();else closeStreet()}
 
  const fmt=t=>{const m=Math.floor(t/60),s=t-m*60;return m+':'+(s<10?'0':'')+s.toFixed(2)};
@@ -135,8 +166,8 @@ async function boot(){
   if(!sv.ready){const r=await sv.load();if(!r.ok){ui.toast(r.reason);S&&(S.cfg.view='3d');ui.setMode('3d');return}}
   if(!S)return;S.cfg.view='streetview';ui.setMode('streetview');sv.start(S.circuit)}
  function closeStreet(){sv?.show(false);if(S)S.cfg.view='3d';ui.setMode('3d');setStreet(false)}
- let street=false;const skyBits=scene.children.filter(o=>!o.isLight&&o!==scenery&&o!==camera&&o.isMesh);
- function setStreet(on){if(on===street)return;street=on;document.body.classList.toggle('street',on);scenery.visible=!on;for(const m of skyBits)m.visible=!on;scene.background=null;renderer.setClearColor(0,on?0:1);sv?.show(on)}
+ const skyBits=scene.children.filter(o=>!o.isLight&&o!==scenery&&o!==camera&&o.isMesh);
+ function setStreet(on){if(on===street)return;street=on;document.body.classList.toggle('street',on);scenery.visible=!on;for(const m of skyBits)m.visible=!on;scene.background=null;renderer.setClearColor(0,on?0:1);camera.updateProjectionMatrix();sv?.show(on)}
  renderer.setClearColor(0,1);
 
  function setPaused(on){paused=on;input.active=rig.active=!on}
@@ -177,16 +208,16 @@ async function boot(){
  editor.on('save',def=>ui.toast(keep(def)===false?'Could not save: browser storage is full or blocked':'Track saved'));
  editor.on('test',def=>{keep(def);start({carId:'hatch',color:'#c4161c',time:'day',weather:'clear',...uiChoice(),...lastCfg,circuitId:def.id,mode:'time',rivals:0,laps:def.laps,view:'3d',eventId:undefined})});
  editor.on('close',toMenu);
- ui.on('setting',({key,value})=>{if(key==='paused')setPaused(value);if(key==='muted')audio.setMuted(value);if(key==='music')audio.music(value)});
+ ui.on('setting',({key,value})=>{if(key==='steer'||key==='autoGo'||key==='quality')applyOptions();if(key==='paused')setPaused(value);if(key==='muted')audio.setMuted(value);if(key==='music')audio.music(value)});
  ui.on('photo',()=>{setPaused(true);phase='photo';document.body.classList.add('photo');photo.enter(S.player.state);career.note('photo',1)});
- ui.on('replay',()=>{phase='replay';replay.start();ui.showHUD(false);ui.toast('Replay: press Esc to stop')});
+ ui.on('replay',()=>{phase='replay';replay.start();input.showStop?.(true);ui.showHUD(false);ui.toast(input.touch?'Replay: tap stop to end':'Replay: press Esc to stop')});
  garageUI.on('pick',swapCar);garageUI.on('close',()=>setPaused(false));
  fuel.on('low',()=>ui.toast('Low fuel: find a pump, The Horns has one'));fuel.on('empty',()=>ui.toast('Out of fuel: limping along'));fuel.on('filled',()=>{audio.play('lap');ui.toast('Tank full')});
  showoff.on('score',v=>{if(v.type==='bank')career.note('drift',v.points)});showoff.on('trap',v=>career.note('speed',v.mph/2.23694));showoff.on('token',v=>career.note('token',v.count));
  const photoDone=()=>{document.body.classList.remove('photo');if(phase!=='photo')return;phase='drive';setPaused(true);ui.showPause(true)};photo.on('exit',photoDone);
  input.on('pause',()=>{if(garageUI.isOpen)return;
   if(phase==='photo'){if(photo.active)photo.exit()}
-  else if(phase==='replay'){replay.stop();toMenu()}
+  else if(phase==='replay'){replay.stop();input.showStop?.(false);toMenu()}
   else if(phase==='drive'){setPaused(!paused);ui.showPause(paused)}});
  for(const[n,v]of[['left',-1],['right',1],['hazard',2]])input.on(n,()=>{if(S&&phase==='drive'&&!paused){S.ind=S.ind===v?0:v;S.indT=0;S.indTurn=false}});
  input.on('reset',()=>{if(!paused)resetPlayer()});input.on('camera',()=>{if(phase==='drive'&&!paused)rig.cycle()});
@@ -195,8 +226,14 @@ async function boot(){
  document.addEventListener('visibilitychange',()=>{if(document.hidden&&phase==='drive'&&!paused&&!garageUI.isOpen){setPaused(true);ui.showPause(true)}});
  addEventListener('pointerdown',()=>{audio.resume();if(!start.music){start.music=true;let on=true;try{const s=JSON.parse(localStorage.getItem('villageRacer.ui'));if(s){on=s.music!==false;audio.setMuted(!!s.muted)}}catch{}audio.music(on)}},{once:true});
 
+ // A phone can take the graphics context away. three rebuilds its own state; if it never comes back, offer a reload.
+ let lost=null,lostTimer=0;
+ renderer.domElement.addEventListener('webglcontextlost',e=>{e.preventDefault();if(phase==='drive'&&!paused&&!garageUI.isOpen){setPaused(true);ui.showPause(true)}
+  lostTimer=setTimeout(()=>{lost=document.createElement('button');lost.textContent='The graphics stopped. Tap to reload.';lost.style.cssText='position:fixed;inset:0;width:100%;z-index:99;border:0;background:rgba(20,24,20,.85);color:#fff;font:18px system-ui';lost.onclick=()=>location.reload();document.body.appendChild(lost)},4000)});
+ renderer.domElement.addEventListener('webglcontextrestored',()=>{clearTimeout(lostTimer);lost?.remove();lost=null;sky.restore();renderer.setClearColor(0,street?0:1)});
+
  /* ---------- frame ---------- */
- const hud={cars:[],speed:0},rivalsNear=[],fxCars=[],_v=new THREE.Vector3(),camE=new THREE.Euler(0,0,0,'YXZ');
+ const hud={cars:[],speed:0},rivalsNear=[],fxCars=[],road=[],fogSave=new THREE.Color(),_v=new THREE.Vector3(),camE=new THREE.Euler(0,0,0,'YXZ');
  // A bot that has made no headway for 7 seconds is put back on the road, once nobody is in the way.
  function rescueBots(dt){for(const c of S.cars){if(!c.driver||c.isPlayer)continue;const e=S.race.entry(c.id);if(e.finished)continue;
    if(c.mark==null||e.progress>c.mark+6){c.mark=e.progress;c.stuck=0;continue}
@@ -207,7 +244,7 @@ async function boot(){
   S.ai.playerS=S.race?S.race.entry(p.id).s:0;S.ai.raceTime=S.race?S.race.time:0;
   for(const c of S.cars){let i=wait?PARK:c.driver?c.driver.think(dt,S.ai):S.done?PARK:user;
    c.model.setBrake(i.brake>0.1&&c.state.speed>0.5||i.handbrake);stepCar(c.state,i,dt,env);c.thr=i.throttle;c.str=i.steer;c.brk=i.brake;c.hnd=i.handbrake}
-  if(S.free){traffic.update(dt,{player:st,active:true,circuit:S.circuit});if(traffic.states.length)resolveCarPairs([st,...traffic.states])}
+  if(S.free){traffic.update(dt,{player:st,active:true,circuit:S.circuit});if(traffic.states.length){road.length=0;road.push(st);for(const t of traffic.states)road.push(t);resolveCarPairs(road)}}
   else if(S.cars.length>1)resolveCarPairs(S.states);
   for(const c of S.cars){bounds.keep(c.state);if(!wait)bounds.unwedge(c.state,c.thr,c.str,dt)}
   if(wait)st.rpm=.15+.75*user.throttle;
@@ -235,8 +272,8 @@ async function boot(){
   I.group.position.set(s.x,s.y,s.z);I.group.rotation.set(S.cabin.x,-s.heading,S.cabin.y);
   const e=S.race?.entry(p.id);S.info||={};Object.assign(S.info,{lap:e?.lap||0,laps:S.cfg.laps,position:e?.position||0,total:S.cars.length,time:S.race?.time||0,name:p.name,wet:sky.state.wet});
   signal(p,s,dt);S.info.input=S.pedals||={throttle:0,brake:0,handbrake:false};S.pedals.throttle=p.thr||0;S.pedals.brake=p.brk||0;S.pedals.handbrake=!!p.hnd;I.update(s,dt,S.info);I.setNight(S.cfg.time==='night');
-  if(frame%2===0&&I.mirrors.length){_v.set(0,1.35,1.9).applyEuler(I.group.rotation).add(I.group.position);mirrorCam.position.copy(_v);mirrorCam.rotation.set(0,Math.PI-s.heading,0,'YXZ');
-   I.group.visible=false;const drops=scene.getObjectByName('rain'),dv=drops?.visible;if(drops)drops.visible=false;const sm=renderer.shadowMap.autoUpdate;renderer.shadowMap.autoUpdate=false;renderer.setRenderTarget(mirrorRT);renderer.render(scene,mirrorCam);renderer.setRenderTarget(null);renderer.shadowMap.autoUpdate=sm;I.group.visible=true;if(drops)drops.visible=dv}}
+  if(frame%tier.mirrorEvery===0&&I.mirrors.length){_v.set(0,1.35,1.9).applyEuler(I.group.rotation).add(I.group.position);mirrorCam.position.copy(_v);mirrorCam.rotation.set(0,Math.PI-s.heading,0,'YXZ');
+   I.group.visible=false;const drops=rainMesh,dv=drops?.visible;if(drops)drops.visible=false;const hdr=tier.post==='low'&&scene.fog?.hdr;if(hdr){fogSave.copy(scene.fog.color);scene.fog.color.copy(hdr)}const sm=renderer.shadowMap.autoUpdate;renderer.shadowMap.autoUpdate=false;renderer.setRenderTarget(mirrorRT);renderer.render(scene,mirrorCam);renderer.setRenderTarget(null);renderer.shadowMap.autoUpdate=sm;if(hdr)scene.fog.color.copy(fogSave);I.group.visible=true;if(drops)drops.visible=dv}}
 
  let roadT=0,roadName='';
  function drawHUD(dt){const p=S.player,s=p.state,r=S.race,e=r?.entry(p.id);
@@ -246,13 +283,16 @@ async function boot(){
   if(S.free){const g=garages.nearest(s.x,s.z);hud.near=g?g.garage.name+' '+(g.dist<1000?Math.round(g.dist/10)*10+' m':(g.dist/1609).toFixed(1)+' miles'):''}
   Object.assign(hud,{speed:s.speed,gear:s.gear,rpm:s.rpm,boost:s.boost,position:e?.position,total:S.cars.length,lap:e?.lap||1,laps:r?r.laps:1,time:r?.time||S.t,lapTime:e&&r.phase==='racing'?r.time-e.lapStart:0,bestLap:e?.bestLap,wrongWay:e?.wrongWay,circuit:S.circuit,mode:S.cfg.mode,roadName,camera:rig.mode});ui.updateHUD(hud)}
 
- let last=performance.now(),slow=0,ratio=renderer.getPixelRatio();const sharpest=ratio;
- function tick(now){requestAnimationFrame(tick);const raw=(now-last)/1000;last=now;const dt=clamp(raw,0.001,.05);frame++;advance(dt);
+ let last=performance.now(),slow=0,fastest=1,trial=false;
+ function tick(now){requestAnimationFrame(tick);const raw=(now-last)/1000;last=now;const dt=clamp(raw,0.001,.05);frame++;advance(dt);if(frame%60===0)keepAwake();
   // Trade resolution for smoothness on slower machines.
-  if(!document.hidden&&phase==='drive'&&!paused){slow=slow*.98+Math.min(raw,.1)*.02;
+  if(!document.hidden&&phase==='drive'&&!paused){slow=slow*.98+Math.min(raw,.1)*.02;fastest=Math.min(fastest,raw);
    // busy graphics card: soften the picture a little, and sharpen it again once there is time to spare
-   if(frame%150===0){const r=slow>.036?Math.max(.75,ratio-.12):slow<.019?Math.min(sharpest,ratio+.12):ratio;
-    if(r!==ratio){ratio=r;gfx.setQuality(ratio>=sharpest?'high':'medium');renderer.setPixelRatio(ratio);resize()}}}}
+   // A steady 30 (iOS low power mode) is a capped screen, not a slow one: try sharpening, and if that costs frames, stop there.
+   if(frame%150===0){const fast=tier.post==='low',capped=fast&&fastest>.029&&slow<.0345;fastest=1;
+    const r=slow>.036?Math.max(tier.minRatio,ratio-.12):slow<.019||capped?Math.min(ceiling,ratio+.12):ratio;
+    if(r!==ratio){if(r>ratio)trial=capped;else if(trial){ceiling=r;trial=false}
+     ratio=r;gfx.setQuality(fast?'low':ratio>=sharpest?'high':'medium');renderer.setPixelRatio(ratio);resize()}}}}
  function advance(dt){
   if(phase==='editor')return;
   if(S){
@@ -265,7 +305,7 @@ async function boot(){
      if(wantStreet&&run){const s=S.player.state,pr=S.circuit.project(s.x,s.z,S.svS??null);S.svS=pr.s;sv.update({x:s.x,z:s.z,heading:s.heading,speed:s.speed,s:pr.s},dt);on=sv.covered!==false&&pr.dist<25;setStreet(on)}
      const cab=rig.mode==='cockpit'&&!street;if(run)cockpit(dt,cab);
      if(street&&sv.cameraHint){const h=sv.cameraHint;camera.position.set(h.x,world.heightAt(h.x,h.z)+(h.height||2.5),h.z);camera.rotation.set(0,-h.heading,0,'YXZ');if(camera.fov!==h.fov){camera.fov=h.fov;camera.updateProjectionMatrix()}}}
-    if(run)drawHUD(dt)}
+    if(run&&(tier.post!=='low'||frame&1))drawHUD(dt)}
    if(run||phase==='replay'){fxCars.length=0;for(const c of S.cars)fxCars.push(c);effects.update(dt,fxCars,camera,sky.state.wet)}
   }else{ // menu fly-over
    menuT+=dt;const c=world.circuits[0],p=c.at(menuT*9),q=c.at(menuT*9+30);camera.position.set(p.x,p.y+9+3*Math.sin(menuT*.15),p.z);camera.lookAt(q.x,q.y+2,q.z);if(camera.fov!==58){camera.fov=58;camera.near=.3;camera.updateProjectionMatrix()}}

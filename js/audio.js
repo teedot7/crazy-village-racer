@@ -1,4 +1,4 @@
-// Village Racer audio: everything synthesised with WebAudio.
+// Crazy Village Racer audio: everything synthesised with WebAudio.
 const KEY = 'village-racer.muted';
 const clamp = (v, lo = 0, hi = 1) => (v > lo ? (v < hi ? v : hi) : lo); // NaN -> lo
 const IDLE_MS = 300;

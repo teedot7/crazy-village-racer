@@ -445,7 +445,7 @@ function foliageMat(map, time, amp, base, lod = null) {
 /** items stored once; only the nearest `cap` are copied into the instanced meshes around the camera */
 class Pool {
   constructor(group, cap, range, types) {
-    this.cap = cap; this.range = range; this.cells = new Map(); this.m = []; this.col = []; this.type = []; this.pos = [];
+    this.cap = this.max = cap; this.range = range; this.cells = new Map(); this.m = []; this.col = []; this.type = []; this.pos = [];
     this.meshes = types.map(([name, geo, mat, cast]) => {
       const mesh = new THREE.InstancedMesh(geo, mat, cap);
       mesh.name = name; mesh.count = 0; mesh.castShadow = cast; mesh.receiveShadow = !cast; mesh.matrixAutoUpdate = false;
@@ -478,7 +478,7 @@ class Pool {
         if (q < R2) { ids[n] = t; d[n++] = q; }
       }
     }
-    if (n > this.cap) { this.sorted.set(d); this.sorted.fill(Infinity, n); this.sorted.sort(); limit = this.sorted[this.cap]; }
+    if (n > this.cap) { const s = this.sorted.subarray(0, n); s.set(d.subarray(0, n)); s.sort(); limit = s[this.cap]; }
     for (let k = 0; k < meshes.length; k++) meshes[k].count = 0;
     for (let k = 0; k < n; k++) {
       if (d[k] >= limit) continue;
@@ -937,9 +937,17 @@ export function createNature(world, circuit) {
     const m = new THREE.LineSegments(g, wireMat); m.name = 'wires'; place(m, c, 350);
   }
 
-  let lx = 1e9, lz = 1e9;
+  let lx = 1e9, lz = 1e9, reach = 1;
   return {
     group, colliders,
+    /** only what is drawn changes: every plant is still placed, and every collider stays */
+    setQuality(q) {
+      for (const [name, pool] of Object.entries({ trees, ivy, sprigs, grass, weeds })) {
+        const [cap, range] = q.pools[name];
+        pool.cap = Math.min(cap, pool.max); pool.range = range;
+      }
+      reach = q.reach; lx = lz = 1e9;
+    },
     update(dt, t, camPos) {
       time.value = t;
       if (!camPos) return;
@@ -950,7 +958,8 @@ export function createNature(world, circuit) {
       }
       for (let i = 0; i < chunks.length; i++) {
         const c = chunks[i], dx = camPos.x - c.x, dz = camPos.z - c.z;
-        c.mesh.visible = dx * dx + dz * dz < c.range * c.range;
+        const far = c.range * reach;
+        c.mesh.visible = dx * dx + dz * dz < far * far;
       }
     },
   };
