@@ -2,6 +2,8 @@
 import * as THREE from 'three';
 import { rng, pointInPoly, headingOf, clamp } from './geo.js';
 import { createGarages } from './garage.js';
+import { due, rest } from './pace.js';
+import { paint as painted } from './painting.js';
 import { HEDGES, onPaving, isClose } from './ashley.js';
 
 const SOFT = new Set(['footway', 'path', 'steps', 'cycleway', 'bridleway']);
@@ -11,7 +13,8 @@ const key = (i, j) => (i + 2000) * 4096 + (j + 2000);
 function bucket(map, k) { let a = map.get(k); if (!a) map.set(k, a = []); return a; }
 function segDist(x, z, ax, az, bx, bz) {
   const dx = bx - ax, dz = bz - az, t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1), 0, 1);
-  return Math.hypot(x - ax - dx * t, z - az - dz * t);
+  const ex = x - ax - dx * t, ez = z - az - dz * t;
+  return Math.sqrt(ex * ex + ez * ez); // much quicker than Math.hypot, and this runs millions of times
 }
 
 // ---------- spatial queries ----------
@@ -67,20 +70,37 @@ function makeQueries(world) {
 
 /** coarse distance-to-nearest-circuit field */
 function circuitField(world) {
-  const S = 8, R = 208, map = new Map();
-  const done = new Set();
+  const S = 8, R = 208, n = R / S;
+  let i0 = 1e9, j0 = 1e9, i1 = -1e9, j1 = -1e9;
+  const done = new Set(), pts = [];
   for (const c of world.circuits) for (let s = 0; s < c.length; s += 8) {
-    const p = c.at(s), ci = Math.round(p.x / S), cj = Math.round(p.z / S), n = R / S;
+    const p = c.at(s), ci = Math.round(p.x / S), cj = Math.round(p.z / S);
     if (done.has(key(ci, cj))) continue;
-    done.add(key(ci, cj));
-    for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) {
-      const d = Math.hypot((ci + i) * S - p.x, (cj + j) * S - p.z);
-      if (d > R) continue;
-      const k = key(ci + i, cj + j), o = map.get(k);
-      if (o === undefined || d < o) map.set(k, d);
+    done.add(key(ci, cj)); pts.push([p.x, p.z, ci, cj]);
+    i0 = Math.min(i0, ci - n); i1 = Math.max(i1, ci + n); j0 = Math.min(j0, cj - n); j1 = Math.max(j1, cj + n);
+  }
+  const w = i1 - i0 + 1, h = j1 - j0 + 1, near = new Float64Array(Math.max(0, w * h)).fill(999);
+  for (const [x, z, ci, cj] of pts) for (let j = cj - n; j <= cj + n; j++) {
+    const dz = j * S - z;
+    for (let i = ci - n, k = (j - j0) * w + i - i0; i <= ci + n; i++, k++) {
+      const dx = i * S - x, d = Math.sqrt(dx * dx + dz * dz);
+      if (d <= R && d < near[k]) near[k] = d;
     }
   }
-  return (x, z) => map.get(key(Math.round(x / S), Math.round(z / S))) ?? 999;
+  return (x, z) => { const i = Math.round(x / S) - i0, j = Math.round(z / S) - j0; return i < 0 || j < 0 || i >= w || j >= h ? 999 : near[j * w + i]; };
+}
+
+/** numbers appended straight into a typed array */
+class Floats {
+  constructor(size) { this.size = size; this.n = 0; this.a = new Float32Array(size * 64); }
+  /** room for one more item: where to write it */
+  next() {
+    const at = this.n; this.n += this.size;
+    if (this.n > this.a.length) { const b = new Float32Array(this.a.length * 2); b.set(this.a); this.a = b; }
+    return at;
+  }
+  push(src) { const at = this.next(); for (let i = 0; i < this.size; i++) this.a[at + i] = src[i]; }
+  done() { return this.a.slice(0, this.n); }
 }
 
 // ---------- geometry ----------
@@ -116,157 +136,10 @@ function gateGeo() {
   const brace = paint(new THREE.BoxGeometry(3.1, .08, .05).rotateZ(.31).translate(0, .74, .04), c);
   return merge([...l, brace]);
 }
-// ---------- foliage atlas (painted in memory, coverage-preserving mipmaps) ----------
-const ATLAS = 1024, CELL = 256, CUT = 0.45;
-function paintAtlas() {
-  const px = new Uint8Array(ATLAS * ATLAS * 4), R = rng(77);
-  let ox = 0, oy = 0;
-  const cell = i => { ox = (i % 4) * CELL; oy = Math.floor(i / 4) * CELL; };
-  const dot = (x, y, r, g, b) => {
-    if (x < 3 || y < 3 || x >= CELL - 3 || y >= CELL - 3) return;
-    const o = ((oy + y) * ATLAS + ox + x) * 4;
-    px[o] = r; px[o + 1] = g; px[o + 2] = b; px[o + 3] = 255;
-  };
-  /** pointed leaf with midrib; y is up */
-  const leaf = (x, y, len, wid, ang, col, k = 1, lobes = 0) => {
-    const c = Math.cos(ang), s = Math.sin(ang), m = Math.ceil(len);
-    for (let j = -m; j <= m; j++) for (let i = -m; i <= m; i++) {
-      const u = (i * c + j * s) / len, v = -i * s + j * c;
-      if (u < -1 || u > 1) continue;
-      const w = wid * (1 - u * u) * (lobes ? 0.82 + 0.3 * Math.abs(Math.sin(u * lobes)) : 1);
-      if (Math.abs(v) > w) continue;
-      const t = k * (Math.abs(v) < 0.8 ? 1.22 : v > 0 ? 1.04 : 0.86);
-      dot((x + i) | 0, (y + j) | 0, Math.min(255, col[0] * t), Math.min(255, col[1] * t), Math.min(255, col[2] * t));
-    }
-  };
-  const line = (x0, y0, x1, y1, w0, w1, col) => {
-    const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0)) + 1;
-    for (let k = 0; k <= n; k++) {
-      const t = k / n, x = x0 + (x1 - x0) * t, y = y0 + (y1 - y0) * t, w = w0 + (w1 - w0) * t;
-      for (let i = -Math.floor(w / 2); i <= w / 2; i++) dot((x + i) | 0, y | 0, col[0], col[1], col[2]);
-    }
-  };
-  const TWIG = [92, 72, 50];
-  /** ragged disc of leaves on twigs */
-  const cluster = (n, len, wid, col, radius, lobes) => {
-    for (let t = 0; t < 9; t++) { const a = t * 0.7 + R(); line(128, 128, 128 + Math.cos(a) * radius * 0.85, 128 + Math.sin(a) * radius * 0.85, 4, 1, TWIG); }
-    for (let i = 0; i < n; i++) {
-      const a = R() * 6.283, d = Math.sqrt(R()) * radius, k = 0.62 + 0.55 * (i / n) + R() * 0.12;
-      leaf(128 + Math.cos(a) * d, 128 + Math.sin(a) * d, len * (0.75 + R() * 0.5), wid * (0.8 + R() * 0.4), a + (R() - 0.5) * 1.6, col, k, lobes);
-    }
-  };
-  cell(0); cluster(230, 17, 9, [104, 142, 54], 105, 9);
-  cell(1); cluster(250, 11, 7, [142, 170, 66], 108, 0);
-  cell(2); // conifer spray
-  line(128, 6, 128, 244, 6, 2, TWIG);
-  for (let y = 14; y < 240; y += 5) for (const side of [-1, 1]) {
-    const L = (250 - y) * 0.45 + 8, ex = 128 + side * L * (0.8 + R() * 0.3), ey = y + L * 0.35;
-    line(128, y, ex, ey, 2, 1, TWIG);
-    for (let t = 0.1; t < 1; t += 0.09) {
-      const x = 128 + (ex - 128) * t, yy = y + (ey - y) * t, k = 0.7 + R() * 0.5;
-      for (const d of [-1, 1]) line(x, yy, x + side * 6, yy + d * 9, 2, 1, [52 * k, 98 * k, 68 * k]);
-    }
-  }
-  cell(3); cluster(340, 13, 8, [92, 132, 48], 112, 5);
-  cell(4); // dense opaque hedge interior
-  for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) { const o = ((oy + y) * ATLAS + ox + x) * 4; px[o] = 34; px[o + 1] = 50; px[o + 2] = 22; px[o + 3] = 255; }
-  for (let i = 0; i < 700; i++) leaf(R() * 256, R() * 256, 11, 6.5, R() * 6.28, [84, 120, 45], 0.55 + R() * 0.65);
-  cell(5); // grass tuft
-  for (let i = 0; i < 90; i++) {
-    const x = 128 + (R() - 0.5) * 120, h = 90 + R() * 155, lean = (R() - 0.5) * 130, k = 0.75 + R() * 0.45;
-    const col = R() < 0.14 ? [184 * k, 168 * k, 100 * k] : [118 * k, 148 * k, 58 * k];
-    line(x, 3, x + lean * 0.4, h * 0.65, 6, 4, col); line(x + lean * 0.4, h * 0.65, x + lean, h, 4, 1, col);
-  }
-  cell(6); // nettles
-  for (let s = 0; s < 6; s++) {
-    const x = 40 + s * 35 + R() * 14, h = 160 + R() * 80;
-    line(x, 3, x, h, 5, 2, [90, 112, 52]);
-    for (let y = 40; y <= h; y += 26) for (const d of [-1, 1]) leaf(x + d * 18, y - 5, 21 * (1.25 - y / 500), 10, d > 0 ? -0.35 : 3.5, [78, 118, 46], 0.75 + R() * 0.45, 22);
-    leaf(x, h + 6, 12, 7, 1.57, [96, 138, 52]);
-  }
-  cell(7); // cow parsley
-  for (let s = 0; s < 5; s++) {
-    const x = 45 + s * 42 + R() * 12, h = 150 + R() * 85;
-    line(128 + (x - 128) * 0.3, 3, x, h, 4, 2, [112, 138, 70]);
-    for (let k = -2; k <= 2; k++) {
-      const ux = x + k * 13 + R() * 6, uy = h + 14 - Math.abs(k) * 4 + R() * 6;
-      line(x, h - 14, ux, uy, 2, 1, [130, 150, 90]);
-      for (let i = 0; i < 16; i++) leaf(ux + (R() - 0.5) * 17, uy + (R() - 0.5) * 7, 3, 2.6, 0, [236, 236, 214], 0.9 + R() * 0.15);
-    }
-  }
-  for (let i = 0; i < 60; i++) leaf(50 + R() * 156, 14 + R() * 80, 13, 5, R() * 3.14, [88, 128, 50], 0.8 + R() * 0.4, 18);
-  cell(8); // ivy
-  for (let i = 0; i < 190; i++) {
-    const x = 24 + R() * 208, y = 10 + R() * 236 * (0.55 + 0.45 * R()), k = 0.65 + R() * 0.6;
-    for (const a of [1.57, 0.4, 2.74]) leaf(x + Math.cos(a) * 4, y + Math.sin(a) * 4, 9, 5, a, [56, 96, 44], k);
-  }
-  cell(9); // bark, neutral so vertex colour sets the species
-  for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) { const o = ((oy + y) * ATLAS + ox + x) * 4; px[o] = px[o + 1] = 186; px[o + 2] = 180; px[o + 3] = 255; }
-  for (let i = 0; i < 520; i++) {
-    const x = 4 + R() * 248, y = R() * 250, k = 80 + R() * 160;
-    line(x, y, x + (R() - 0.5) * 5, y + 8 + R() * 36, 1 + R() * 4, 1, [k, k * 0.97, k * 0.93]);
-  }
-  // whole-tree silhouettes for the far version
-  const bough = (cx, cy, rx, ry, n, col) => {
-    for (let i = 0; i < n; i++) {
-      const a = R() * 6.283, d = Math.sqrt(R()), y = cy + Math.sin(a) * d * ry;
-      leaf(cx + Math.cos(a) * d * rx, y, 9, 5.5, R() * 6.28, col, 0.5 + 0.55 * (y - cy + ry) / (2 * ry) + R() * 0.25);
-    }
-  };
-  cell(10);
-  line(128, 0, 128, 120, 22, 12, [88, 68, 48]); line(128, 70, 80, 140, 9, 4, TWIG); line(128, 80, 180, 150, 9, 4, TWIG);
-  for (const [x, y, rx, ry, n] of [[128, 158, 100, 82, 620], [66, 130, 54, 46, 150], [192, 134, 54, 48, 150], [108, 205, 60, 44, 170], [170, 196, 55, 44, 140]]) bough(x, y, rx, ry, n, [100, 138, 52]);
-  cell(11);
-  line(128, 0, 128, 236, 18, 3, [78, 58, 42]);
-  for (let y = 46; y < 244; y += 6) { const w = (252 - y) * 0.47 + 6; for (let i = 0; i < w * 0.8; i++) { const t = R() * 2 - 1; leaf(128 + t * w, y - Math.abs(t) * 14 + R() * 8, 8, 3.2, t < 0 ? 3.5 : -0.35, [50, 94, 66], 0.65 + R() * 0.55); } }
-  cell(12);
-  line(128, 0, 128, 190, 13, 4, [208, 204, 190]);
-  for (let y = 14; y < 150; y += 19) line(123, y, 133, y + 2, 3, 3, [60, 55, 48]);
-  for (const [x, y, rx, ry, n] of [[128, 170, 62, 70, 360], [98, 128, 40, 36, 90], [160, 135, 40, 40, 100], [132, 215, 40, 34, 90]]) bough(x, y, rx, ry, n, [138, 168, 66]);
-  return px;
-}
-
-/** box-filtered mip chain whose alpha is rescaled per cell so that leaves do not thin out with distance */
-function mipChain(base) {
-  const levels = [{ data: base, width: ATLAS, height: ATLAS }];
-  const coverage = (d, size, cx, cy, c, scale) => {
-    let n = 0;
-    for (let y = 0; y < c; y++) for (let x = 0; x < c; x++) if (d[((cy * c + y) * size + cx * c + x) * 4 + 3] * scale > CUT * 255) n++;
-    return n / (c * c);
-  };
-  const want = [];
-  for (let i = 0; i < 16; i++) want.push(coverage(base, ATLAS, i % 4, i >> 2, CELL, 1));
-  // bleed leaf colour into transparent texels so edges do not turn black
-  for (let i = 0; i < 16; i++) {
-    let r = 0, g = 0, b = 0, n = 0;
-    const each = f => { for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) f((((i >> 2) * CELL + y) * ATLAS + (i % 4) * CELL + x) * 4); };
-    each(o => { if (base[o + 3]) { r += base[o]; g += base[o + 1]; b += base[o + 2]; n++; } });
-    if (n) each(o => { if (!base[o + 3]) { base[o] = r / n; base[o + 1] = g / n; base[o + 2] = b / n; } });
-  }
-  let src = base, size = ATLAS;
-  while (size > 1) {
-    const s = size >> 1, d = new Uint8Array(s * s * 4);
-    for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
-      const o = (y * s + x) * 4, a = (y * 2 * size + x * 2) * 4, b = a + 4, c = a + size * 4, e = c + 4;
-      const wa = src[a + 3] + 1, wb = src[b + 3] + 1, wc = src[c + 3] + 1, we = src[e + 3] + 1, w = wa + wb + wc + we;
-      for (let k = 0; k < 3; k++) d[o + k] = (src[a + k] * wa + src[b + k] * wb + src[c + k] * wc + src[e + k] * we) / w;
-      d[o + 3] = (w - 4) / 4;
-    }
-    const out = d.slice(), c = CELL * s / ATLAS;
-    if (c >= 4) for (let i = 0; i < 16; i++) {
-      if (!want[i] || want[i] > 0.999) continue;
-      let lo = 0.5, hi = 4;
-      for (let k = 0; k < 7; k++) { const m = (lo + hi) / 2; if (coverage(d, s, i % 4, i >> 2, c, m) < want[i]) lo = m; else hi = m; }
-      for (let y = 0; y < c; y++) for (let x = 0; x < c; x++) { const o = (((i >> 2) * c + y) * s + (i % 4) * c + x) * 4 + 3; out[o] = Math.min(255, d[o] * hi); }
-    }
-    levels.push({ data: out, width: s, height: s });
-    src = d; size = s;
-  }
-  return levels;
-}
-function foliageTexture() {
-  const mips = mipChain(paintAtlas());
-  const t = new THREE.DataTexture(mips[0].data, ATLAS, ATLAS, THREE.RGBAFormat);
+// ---------- foliage atlas (painted in paint.js, coverage-preserving mipmaps) ----------
+const CUT = 0.45;
+function foliageTexture(mips) {
+  const t = new THREE.DataTexture(mips[0].data, mips[0].width, mips[0].height, THREE.RGBAFormat);
   t.mipmaps = mips; t.generateMipmaps = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
   t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.needsUpdate = true;
   return t;
@@ -446,7 +319,7 @@ function foliageMat(map, time, amp, base, lod = null) {
 /** items stored once; only the nearest `cap` are copied into the instanced meshes around the camera */
 class Pool {
   constructor(group, cap, range, types) {
-    this.cap = this.max = cap; this.range = range; this.cells = new Map(); this.m = []; this.col = []; this.type = []; this.pos = [];
+    this.cap = this.max = cap; this.range = range; this.cells = new Map(); this.m = new Floats(16); this.col = new Floats(3); this.type = []; this.pos = [];
     this.meshes = types.map(([name, geo, mat, cast]) => {
       const mesh = new THREE.InstancedMesh(geo, mat, cap);
       mesh.name = name; mesh.count = 0; mesh.castShadow = cast; mesh.receiveShadow = !cast; mesh.matrixAutoUpdate = false;
@@ -461,10 +334,10 @@ class Pool {
   add(type, matrix, color) {
     const i = this.type.length, x = matrix.elements[12], z = matrix.elements[14], k = key(Math.floor(x / 32), Math.floor(z / 32));
     bucket(this.cells, k).push(i);
-    this.type.push(type); this.pos.push(x, matrix.elements[13], z); this.m.push(...matrix.elements); this.col.push(...color);
+    this.type.push(type); this.pos.push(x, matrix.elements[13], z); this.m.push(matrix.elements); this.col.push(color);
   }
   seal() {
-    this.m = new Float32Array(this.m); this.col = new Float32Array(this.col);
+    this.m = this.m.done(); this.col = this.col.done();
     const n = this.type.length;
     this.ids = new Int32Array(n); this.d = new Float32Array(n); this.sorted = new Float32Array(n);
   }
@@ -525,7 +398,7 @@ function makeAtlas() {
   return { slot, mat: new THREE.MeshLambertMaterial({ map: tex, alphaTest: .5 }) };
 }
 
-export function createNature(world, circuit) {
+export async function createNature(world, circuit) {
   const R = rng(4242), { clear, built, drivable, open } = makeQueries(world), dCirc = circuitField(world);
   const group = new THREE.Group(); group.name = 'nature';
   const colliders = [], chunks = [], time = { value: 0 };
@@ -538,25 +411,23 @@ export function createNature(world, circuit) {
   };
 
   // ---------- instance collection ----------
-  const kinds = new Map();
+  const kinds = new Map(), WHITE = [1, 1, 1];
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(), E = new THREE.Euler(0, 0, 0, 'YZX');
   function kind(name, geo, mat, { size = CHUNK, range = 1e5, cast = false, receive = false } = {}) {
     kinds.set(name, { name, geo, mat, size, range, cast, receive, cells: new Map() });
   }
   function put(name, x, y, z, rotY, sx = 1, sy = sx, sz = sx, color = null, pitch = 0, cell = null) {
-    if (cell) pending = cell;
     const k = kinds.get(name), i = Math.floor(x / k.size), j = Math.floor(z / k.size);
-    let c = k.cells.get(key(i, j)); if (!c) k.cells.set(key(i, j), c = { i, j, m: [], c: [], uv: [] });
+    let c = k.cells.get(key(i, j)); if (!c) k.cells.set(key(i, j), c = { i, j, m: new Floats(16), c: new Floats(3), uv: new Floats(2) });
     M.compose(P.set(x, y, z), Q.setFromEuler(E.set(0, rotY, pitch)), S.set(sx, sy, sz));
-    c.m.push(...M.elements);
-    c.c.push(...(color || [1, 1, 1]));
-    if (cell) c.uv.push(...pending);
+    c.m.push(M.elements);
+    c.c.push(color || WHITE);
+    if (cell) c.uv.push(cell);
   }
-  let pending = null;
   const vary = (spread = .28) => { const v = 1 - spread / 2 + R() * spread; return [v * (.92 + R() * .2), v, v * (.85 + R() * .2)]; };
 
   const vmat = new THREE.MeshLambertMaterial({ vertexColors: true });
-  const leaves = foliageTexture(), lod = { value: new THREE.Vector3(0, 0, 0) };
+  const leaves = foliageTexture(await painted('foliage')), lod = { value: new THREE.Vector3(0, 0, 0) };
   const treeMat = foliageMat(leaves, time, .012, 1.8);
   const farMat = foliageMat(leaves, time, .01, 1.8, lod);
   const hedgeMat = foliageMat(leaves, time, .012, .7);
@@ -587,6 +458,7 @@ export function createNature(world, circuit) {
   // ---------- woods ----------
   const cand = [[], []], seen = new Set(), scan = world.trees; // scan = laser-measured trees: x, z, height*10, crown radius*10
   if (scan) for (let i = 0; i < scan.length; i += 4) {
+    if (!(i & 127) && due()) await rest();
     const x = scan[i], z = scan[i + 1], h = scan[i + 2] / 10, r = scan[i + 3] / 10;
     if (!clear(x, z, 1.1) || built(x, z, 1.5)) continue;
     const patch = Math.sin(x * .013 + 2) + Math.sin(z * .017) + R() * .9; // species change from wood to wood
@@ -629,11 +501,13 @@ export function createNature(world, circuit) {
   const real = (sp, x, z, h, r) => { const sy = h / (sp === 1 ? 7.9 : 7.1), [rad, thin, fat] = SHAPE[sp]; tree(sp, x, z, Math.min(2.1, Math.max(sy / thin, Math.min(sy / fat, r / rad))), sy, vary()); };
   const SHAPE = [[3.1, 1.45, .8], [2.4, 2.8, 2], [2.6, 1.8, 1.1]]; // crown radius, slimmest and widest height:width
   for (const [x, z, sp, h, r] of nearT) {
+    if (due()) await rest();
     const s = .75 + R() * .6;
     if (h) real(sp, x, z, h, r); else tree(sp, x, z, s, s * (.85 + R() * .35), vary());
     if (dCirc(x, z) < 45 && nearRoad(x, z)) addCollider(x, z, .5);
   }
   for (const [x, z, sp, h, r] of farT) {
+    if (due()) await rest();
     const s = .9 + R() * .65;
     if (h) { real(sp, x, z, h, r); continue; }
     tree(sp, x, z, s, s * (.9 + R() * .3), vary());
@@ -664,8 +538,9 @@ export function createNature(world, circuit) {
     }
   }
   let sinceGate = 0;
-  drivable.forEach((road, ri) => {
-    if (isClose(road)) return; // laid by hand and from the scan
+  for (const [ri, road] of drivable.entries()) {
+    if (due()) await rest();
+    if (isClose(road)) continue; // laid by hand and from the scan
     const base = (WIDE.has(road.kind) ? Math.max(road.width / 2, 3.5) : road.width / 2) + .8 + .9 + .12;
     for (const side of [-1, 1]) {
       let prev = null, carry = 0;
@@ -706,11 +581,12 @@ export function createNature(world, circuit) {
         carry -= len;
       }
     }
-  });
+  }
 
   // field and garden hedges traced from the laser scans: x, z, direction in degrees, height*10
   let traced = 0;
   for (let i = 0, H = world.hedges || []; i < H.length; i += 4) {
+    if (!(i & 127) && due()) await rest();
     const x = H[i], z = H[i + 1], a = H[i + 2] * Math.PI / 180, top = H[i + 3] / 10, L = 3.7, dx = Math.cos(a) * L / 2, dz = Math.sin(a) * L / 2;
     if (onPaving(x, z) || onPaving(x - dx, z - dz) || onPaving(x + dx, z + dz) || !clear(x, z, .9) || !clear(x - dx, z - dz, .7) || !clear(x + dx, z + dz, .7) || built(x, z, .9) || built(x - dx, z - dz, .3) || built(x + dx, z + dz, .3) || taken(x, z, -1, 3)) continue;
     const y0 = Y(x - dx, z - dz), y1 = Y(x + dx, z + dz), turn = R() < .5;
@@ -746,11 +622,13 @@ export function createNature(world, circuit) {
   };
   for (const c of world.circuits) {
     for (let s = 0; s < c.length; s += 1.2) {
+      if (due()) await rest();
       const p = c.at(s + R()), rx = Math.cos(p.heading), rz = Math.sin(p.heading);
       for (const side of [-1, 1]) verge(p.x, p.z, rx * side, rz * side, c.width / 2 + .8);
     }
   }
   for (const road of drivable) {
+    if (due()) await rest();
     const half = (WIDE.has(road.kind) ? Math.max(road.width / 2, 3.5) : road.width / 2) + .8;
     for (let i = 1; i < road.pts.length; i++) {
       const a = road.pts[i - 1], b = road.pts[i], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -781,6 +659,7 @@ export function createNature(world, circuit) {
     }
   }
 
+  await rest();
   // ---------- props ----------
   const atlas = makeAtlas();
   const solids = new Map(), faces = new Map();
@@ -911,19 +790,21 @@ export function createNature(world, circuit) {
     }
   }
 
+  await rest();
   // ---------- build meshes ----------
   for (const k of kinds.values()) for (const c of k.cells.values()) {
-    const n = c.m.length / 16;
+    const n = c.m.n / 16;
     let geo = k.geo;
-    if (c.uv.length) { // per-instance atlas cell, vertex data shared between chunks
+    if (c.uv.n) { // per-instance atlas cell, vertex data shared between chunks
       geo = new THREE.BufferGeometry();
       for (const name in k.geo.attributes) geo.setAttribute(name, k.geo.attributes[name]);
       geo.setIndex(k.geo.index);
-      geo.setAttribute('aCell', new THREE.InstancedBufferAttribute(new Float32Array(c.uv), 2));
+      geo.setAttribute('aCell', new THREE.InstancedBufferAttribute(c.uv.done(), 2));
     }
     const mesh = new THREE.InstancedMesh(geo, k.mat, n);
-    mesh.instanceMatrix.array.set(c.m);
-    mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(c.c), 3);
+    mesh.instanceMatrix.array.set(c.m.a.subarray(0, c.m.n));
+    mesh.instanceColor = new THREE.InstancedBufferAttribute(c.c.done(), 3);
+    if (due()) await rest();
     mesh.castShadow = k.cast; mesh.receiveShadow = k.receive; mesh.name = k.name;
     mesh.computeBoundingSphere();
     register(mesh, (c.i + .5) * k.size, (c.j + .5) * k.size, k.size, k.range);

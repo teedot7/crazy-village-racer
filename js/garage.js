@@ -22,7 +22,8 @@ function centroid(poly) {
 
 function segDist(x, z, a, b) {
   const dx = b[0] - a[0], dz = b[1] - a[1], t = clamp(((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1), 0, 1);
-  return Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t);
+  const ex = x - a[0] - dx * t, ez = z - a[1] - dz * t;
+  return Math.sqrt(ex * ex + ez * ez);
 }
 
 /** all candidate landmarks: POIs first, then named buildings (pubs are only buildings in this data) */
@@ -39,27 +40,30 @@ function landmarks(world) {
   return out;
 }
 
+/** the roads, circuits and buildings that could touch a garage at one of the candidate spots */
+function around(world, cands) {
+  let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
+  for (const c of cands) { x0 = Math.min(x0, c.x); x1 = Math.max(x1, c.x); z0 = Math.min(z0, c.z); z1 = Math.max(z1, c.z); }
+  x0 -= 25; z0 -= 25; x1 += 25; z1 += 25; // more than half a garage and half a road
+  const lines = [], add = (a, b, half, road) => { if (Math.max(a[0], b[0]) >= x0 && Math.min(a[0], b[0]) <= x1 && Math.max(a[1], b[1]) >= z0 && Math.min(a[1], b[1]) <= z1) lines.push({ a, b, half, road }); };
+  for (const r of world.roads) for (let i = 1; i < r.pts.length; i++) add(r.pts[i - 1], r.pts[i], r.width / 2, true);
+  for (const c of world.circuits) for (let i = 0; i < c.pts.length; i++) add(c.pts[i], c.pts[(i + 1) % c.pts.length], c.width / 2, false);
+  return { lines, buildings: world.buildings.filter(b => b.poly.some(q => q[0] >= x0 - 120 && q[0] <= x1 + 120 && q[1] >= z0 - 120 && q[1] <= z1 + 120)) };
+}
+
 /** true if a garage (or bare lay-by) can stand at x,z facing h */
-function fits(world, x, z, h, solid, taken) {
+function fits(near, x, z, h, solid, taken) {
   const sn = Math.sin(h), cs = Math.cos(h);
   const local = (lx, lz) => [x + cs * lx + sn * -lz, z + sn * lx - cs * -lz];
   const pts = [[x, z]];
   if (solid) for (const lx of [-HALF_W - 0.4, 0, HALF_W + 0.4]) for (const lz of [-HALF_L - 0.4, 0, HALF_L + 0.4]) pts.push(local(lx, lz));
   for (const g of taken) if (Math.hypot(g.x - x, g.z - z) < 16) return false;
-  for (const r of world.roads) {
-    const need = r.width / 2 + (solid ? 2.55 : 0);
-    for (let i = 1; i < r.pts.length; i++) {
-      const a = r.pts[i - 1], b = r.pts[i];
-      if (segDist(x, z, a, b) <= need) return false;
-      // corners (and so posts) stay off the tarmac
-      if (solid) for (let k = 1; k < pts.length; k++) if (segDist(pts[k][0], pts[k][1], a, b) < r.width / 2 + 0.2) return false;
-    }
+  for (const { a, b, half, road } of near.lines) {
+    if (segDist(x, z, a, b) <= half + (solid ? 2.55 : 0)) return false;
+    // corners (and so posts) stay off the tarmac
+    if (road && solid) for (let k = 1; k < pts.length; k++) if (segDist(pts[k][0], pts[k][1], a, b) < half + 0.2) return false;
   }
-  for (const c of world.circuits) {
-    const need = c.width / 2 + (solid ? 2.55 : 0);
-    for (let i = 0; i < c.pts.length; i++) if (segDist(x, z, c.pts[i], c.pts[(i + 1) % c.pts.length]) <= need) return false;
-  }
-  for (const b of world.buildings) {
+  for (const b of near.buildings) {
     const q = b.poly;
     if (Math.abs(q[0][0] - x) > 120 || Math.abs(q[0][1] - z) > 120) continue;
     for (const p of pts) if (pointInPoly(p[0], p[1], q)) return false;
@@ -100,7 +104,8 @@ function findSpot(world, p, taken) {
     if (cands.length) break;
   }
   cands.sort((a, b) => a.score - b.score);
-  for (const c of cands) if (fits(world, c.x, c.z, c.heading, true, taken)) return { ...c, solid: true };
+  const near = around(world, cands);
+  for (const c of cands) if (fits(near, c.x, c.z, c.heading, true, taken)) return { ...c, solid: true };
   // lay-by touching the road edge, nothing solid
   cands.sort((a, b) => Math.hypot(a.ax - p[0], a.az - p[1]) - Math.hypot(b.ax - p[0], b.az - p[1]));
   for (const c of cands) {

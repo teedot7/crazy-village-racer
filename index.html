@@ -1,8 +1,48 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#14402a"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Crazy Village Racer</title>
-<style>html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;-webkit-text-size-adjust:100%;text-size-adjust:100%;background:#cfe0d2;font-family:system-ui,sans-serif}body{height:100dvh}#sv,#game,#ui{position:fixed;inset:0}#game canvas{display:block;width:100%;height:100%}#sv{z-index:0}#game{z-index:1}#ui{z-index:5;pointer-events:none}body.street #game{pointer-events:none}body.photo #ui>.vr{display:none}</style>
 <script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
-<script src="config.local.js"></script></head>
-<body><div id="sv"></div><div id="game"></div><div id="ui"></div><script type="module" src="js/main.js"></script></body></html>
+<title>Crazy Village Racer</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;-webkit-text-size-adjust:100%;text-size-adjust:100%;background:#cfe0d2;font-family:system-ui,sans-serif}body{height:100dvh}#sv,#game,#ui{position:fixed;inset:0}#game canvas{display:block;width:100%;height:100%}#sv{z-index:0}#game{z-index:1}#ui{z-index:5;pointer-events:none}body.street #game{pointer-events:none}body.photo #ui>.vr{display:none}#splash{position:fixed;inset:0;z-index:9;display:grid;place-content:center;justify-items:center;gap:18px;background:#14402a;color:#f4eedc;text-align:center}#splash h1{margin:0;font-size:clamp(26px,6vw,48px)}#splash i{width:160px;height:6px;border-radius:3px;background:linear-gradient(90deg,#c4161c 40%,#0b1f15 0) 0/250% 100%;animation:s 1.1s ease-in-out infinite alternate}@keyframes s{to{background-position:100%}}</style>
+<!-- fetched side by side, instead of one file finding the next -->
+<link rel="modulepreload" href="js/early.js"><link rel="preload" href="data/core.pack" as="fetch" crossorigin fetchpriority="high"><link rel="preload" href="js/ui.css" as="style">
+<link rel="modulepreload" href="vendor/three.module.min.js">
+<link rel="modulepreload" href="js/ai-sim.js">
+<link rel="modulepreload" href="js/ashley.js">
+<link rel="modulepreload" href="js/audio.js">
+<link rel="modulepreload" href="js/bots.js">
+<link rel="modulepreload" href="js/boundaries.js">
+<link rel="modulepreload" href="js/bounds.js">
+<link rel="modulepreload" href="js/buildings.js">
+<link rel="modulepreload" href="js/camera.js">
+<link rel="modulepreload" href="js/career.js">
+<link rel="modulepreload" href="js/carmodel.js">
+<link rel="modulepreload" href="js/cars-extra.js">
+<link rel="modulepreload" href="js/editor.js">
+<link rel="modulepreload" href="js/effects.js">
+<link rel="modulepreload" href="js/fuel.js">
+<link rel="modulepreload" href="js/garage.js">
+<link rel="modulepreload" href="js/geo.js">
+<link rel="modulepreload" href="js/gfx.js">
+<link rel="modulepreload" href="js/ground.js">
+<link rel="modulepreload" href="js/input.js">
+<link rel="modulepreload" href="js/landmarks.js">
+<link rel="modulepreload" href="js/main.js">
+<link rel="modulepreload" href="js/nature.js">
+<link rel="modulepreload" href="js/pace.js">
+<link rel="modulepreload" href="js/pack.js">
+<link rel="modulepreload" href="js/painting.js">
+<link rel="modulepreload" href="js/physics-sim.js">
+<link rel="modulepreload" href="js/physics.js">
+<link rel="modulepreload" href="js/quality.js">
+<link rel="modulepreload" href="js/race.js">
+<link rel="modulepreload" href="js/replay.js">
+<link rel="modulepreload" href="js/rng.js">
+<link rel="modulepreload" href="js/showoff.js">
+<link rel="modulepreload" href="js/sky.js">
+<link rel="modulepreload" href="js/tracks.js">
+<link rel="modulepreload" href="js/traffic.js">
+<link rel="modulepreload" href="js/ui.js">
+<link rel="modulepreload" href="js/village.js">
+<script defer src="config.local.js"></script></head>
+<body><div id="sv"></div><div id="game"></div><div id="ui"></div><div id="splash"><h1>Crazy Village Racer</h1><i></i></div><script type="module" src="js/early.js"></script><script type="module" src="js/main.js"></script></body></html>

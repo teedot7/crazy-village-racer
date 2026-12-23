@@ -1,6 +1,8 @@
 // Village buildings: real OSM footprints plus procedural cottages, merged into a handful of meshes.
 import * as THREE from 'three';
 import { rng, pointInPoly, clamp } from './geo.js';
+import { due, rest } from './pace.js';
+import { paint, WALLS } from './painting.js';
 import { createGarages } from './garage.js';
 import { houseFor, buildHouse, buildClose } from './ashley.js';
 import { createVillage, layDrives } from './village.js';
@@ -16,9 +18,8 @@ const CHUNK = 250, DETAIL = 420; // beyond DETAIL metres a block of houses becom
 const PLAIN = { brick: 0x9c5a43, flint: 0x6f6e6a, stock: 0xb08a5a, render: 0xe2dccb, board: 0xd2cec4, tiles: 0xb8aea4, thatch: 0xa08558, stone: 0xc8c4bc, detail: 0x9c5a43 };
 const UP = [0, 1, 0];
 
-/* ---------- textures: colour, normal and roughness painted from a height field ---------- */
+/* ---------- textures (painted in paint.js) ---------- */
 const pick = (R, a) => a[(R() * a.length) | 0];
-const SIZE = 512;
 /** metres covered by one repeat of each texture */
 const TILE = { stock: 1.8, paving: 1.6, gravel: 1.5, stone: 1, brick: 1.8, flint: 1.6, render: 2.4, board: 2.4, tiles: 1.6, thatch: 2 };
 function data(px, size, srgb) {
@@ -28,121 +29,8 @@ function data(px, size, srgb) {
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
-/** smooth tiling value noise in 0..1 */
-function noise(R, cells) {
-  const g = new Float32Array(cells * cells);
-  for (let i = 0; i < g.length; i++) g[i] = R();
-  const k = cells / SIZE;
-  return (x, y) => {
-    const u = x * k, v = y * k, i = u | 0, j = v | 0, f = u - i, h = v - j, i1 = (i + 1) % cells, j1 = (j + 1) % cells;
-    const a = g[j * cells + i] + (g[j * cells + i1] - g[j * cells + i]) * f, b = g[j1 * cells + i] + (g[j1 * cells + i1] - g[j1 * cells + i]) * f;
-    return a + (b - a) * h;
-  };
-}
-/** fn(x, y, out) sets out = [r, g, b, height 0..1, roughness 0..1]; row 0 is the bottom */
-function surface(fn, strength) {
-  const col = new Uint8Array(SIZE * SIZE * 4), nor = new Uint8Array(SIZE * SIZE * 4), rou = new Uint8Array(SIZE * SIZE * 4), H = new Float32Array(SIZE * SIZE), o = [0, 0, 0, 0, 0];
-  for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) {
-    fn(x, y, o);
-    const k = y * SIZE + x, q = k * 4;
-    col[q] = Math.min(255, o[0]); col[q + 1] = Math.min(255, o[1]); col[q + 2] = Math.min(255, o[2]); col[q + 3] = 255;
-    H[k] = o[3];
-    rou[q] = rou[q + 1] = rou[q + 2] = o[4] * 255; rou[q + 3] = 255;
-  }
-  const M = SIZE - 1;
-  for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) {
-    const nx = (H[y * SIZE + ((x - 1) & M)] - H[y * SIZE + ((x + 1) & M)]) * strength, ny = (H[((y - 1) & M) * SIZE + x] - H[((y + 1) & M) * SIZE + x]) * strength;
-    const l = Math.hypot(nx, ny, 1), q = (y * SIZE + x) * 4;
-    nor[q] = 127.5 + nx / l * 127.5; nor[q + 1] = 127.5 + ny / l * 127.5; nor[q + 2] = 127.5 + 127.5 / l; nor[q + 3] = 255;
-  }
-  return { map: data(col, SIZE, true), normalMap: data(nor, SIZE, false), roughnessMap: data(rou, SIZE, false) };
-}
-const set = (o, c, k, h, r) => { o[0] = c[0] * k; o[1] = c[1] * k; o[2] = c[2] * k; o[3] = h; o[4] = r; };
-const BRICKS = [[166, 72, 48], [180, 84, 56], [150, 62, 44], [172, 78, 50], [128, 60, 50], [188, 104, 68]];
-const PAINTERS = {
-  stock: R => PAINTERS.brick(R, [[196, 160, 104], [182, 142, 88], [206, 172, 118], [168, 124, 80], [150, 108, 72], [190, 134, 92]]), // yellow stocks
-  paving(R) { // clay block paving, 200 x 100 mm in herringbone
-    const U = SIZE / 16, fine = noise(R, 128), broad = noise(R, 7), tone = [];
-    for (let i = 0; i < 256; i++) tone.push(pick(R, [[170, 150, 136], [158, 138, 126], [178, 160, 142], [148, 132, 122], [164, 140, 122]]));
-    return [(x, y, o) => {
-      const i = (x / U) | 0, j = (y / U) | 0, k = ((i - j) % 4 + 4) % 4, u = x / U - i, v = y / U - j, n = fine(x, y); // k 0,1: laid across; 2,3: laid along
-      const L = k === 0 ? 0 : 1, a = k < 2 ? [Math.min(k === 0 ? u : 1, k === 1 ? 1 - u : 1), Math.min(v, 1 - v)] : [Math.min(u, 1 - u), Math.min(k === 3 ? v : 1, k === 2 ? 1 - v : 1)], e = Math.min(a[0], a[1]) + (n - .5) * .05;
-      const bi = k === 1 ? i - 1 : i, bj = k === 2 ? j : k === 3 ? j - 0 : j, id = (((bi + 16) % 16) * 16 + ((k === 3 ? bj + 15 : bj) % 16) + (k > 1 ? 7 : 0) * 1) & 255;
-      if (e < .07) set(o, [104, 92, 80], .8 + n * .3, .1, .98); else set(o, tone[id], .8 + n * .2 + broad(x, y) * .16, .75 + L * 0 + n * .15, .9);
-    }, 2.2];
-  },
-  gravel(R) { // pale pea shingle
-    const G = 44, S = SIZE / G, st = [], fine = noise(R, 200), broad = noise(R, 6);
-    for (let i = 0; i < G * G; i++) st.push([R(), R(), pick(R, [[214, 200, 172], [198, 180, 150], [226, 216, 194], [184, 168, 144], [206, 186, 160]]), .8 + R() * .3]);
-    return [(x, y, o) => {
-      const gi = (x / S) | 0, gj = (y / S) | 0; let a = 1e9, b;
-      for (let j = gj - 1; j <= gj + 1; j++) for (let i = gi - 1; i <= gi + 1; i++) { const q = st[((j + G) % G) * G + (i + G) % G], d = Math.hypot(x / S - i - q[0], y / S - j - q[1]); if (d < a) { a = d; b = q; } }
-      set(o, b[2], b[3] * (a > .55 ? .6 : 1) * (.86 + broad(x, y) * .16 + fine(x, y) * .1), Math.max(0, 1 - a * 1.4), .95);
-    }, 2.6];
-  },
-  stone(R) { const fine = noise(R, 200), mid = noise(R, 30); return [(x, y, o) => { const n = fine(x, y), m = mid(x, y); set(o, [226, 222, 214], .8 + n * .2 + m * .12, n * .6, .95); }, 1.5]; },
-  brick(R, colours = BRICKS) { // stretcher bond: 225 x 75 mm with lime mortar
-    const fine = noise(R, 128), broad = noise(R, 9), W = SIZE / 8, C = SIZE / 24, tones = [];
-    for (let i = 0; i < 192; i++) tones.push(pick(R, colours));
-    return [(x, y, o) => {
-      const row = (y / C) | 0, sx = x + (row % 2) * W / 2, col = ((sx / W) | 0) % 8, u = sx % W, v = y - row * C, n = fine(x, y);
-      const edge = Math.min(u - 3, W - 3 - u, v - 2, C - 2 - v) + (n - .5) * 2.4;
-      if (edge < 0) set(o, [190, 178, 158], .86 + n * .25, .12 + n * .12, .97);
-      else set(o, tones[row * 8 + col], .82 + n * .24 + broad(x, y) * .14, Math.min(1, .45 + edge * .16) + (n - .5) * .18, .82);
-    }, 3.2];
-  },
-  flint(R) { // knapped flints bedded in mortar
-    const G = 14, S = SIZE / G, stones = [], fine = noise(R, 160), mid = noise(R, 40);
-    for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) stones.push([(i + .15 + R() * .7) * S, (j + .15 + R() * .7) * S, pick(R, [[62, 64, 70], [88, 90, 96], [44, 46, 52], [128, 122, 110], [84, 74, 64], [168, 162, 148]]), .8 + R() * .5]);
-    return [(x, y, o) => {
-      const gi = (x / S) | 0, gj = (y / S) | 0;
-      let a = 1e9, b = 1e9, best;
-      for (let j = gj - 1; j <= gj + 1; j++) for (let i = gi - 1; i <= gi + 1; i++) {
-        const st = stones[((j + G) % G) * G + (i + G) % G];
-        const dx = x - st[0] - (i < 0 ? -SIZE : i >= G ? SIZE : 0), dy = y - st[1] - (j < 0 ? -SIZE : j >= G ? SIZE : 0), d = Math.sqrt(dx * dx + dy * dy * 1.35);
-        if (d < a) { b = a; a = d; best = st; } else if (d < b) b = d;
-      }
-      const n = fine(x, y), m = mid(x, y), edge = b - a + (m - .5) * 8;
-      if (edge < 6 || a > S * .68) set(o, [182, 172, 150], .82 + n * .3, .2 + n * .15, .97);
-      else set(o, best[2], best[3] * (.8 + m * .45), Math.min(1, .5 + edge * .03) + (m - .5) * .5, .38 + n * .2);
-    }, 3];
-  },
-  render(R) {
-    const fine = noise(R, 220), mid = noise(R, 44), broad = noise(R, 6);
-    return [(x, y, o) => { const n = fine(x, y), m = mid(x, y); set(o, [234, 228, 212], .9 + n * .08 + broad(x, y) * .09, n * .5 + m * .5, .93); }, 1.6];
-  },
-  board(R) { // feather-edged weatherboard, 150 mm courses; neutral so vertex colour paints it
-    const B = SIZE / 16, grain = noise(R, 256), broad = noise(R, 8), tone = [];
-    for (let i = 0; i < 16; i++) tone.push(.86 + R() * .2);
-    return [(x, y, o) => {
-      const r = (y / B) | 0, v = (y - r * B) / B, g = grain((x * .12) % SIZE, y);
-      set(o, [226, 222, 214], tone[r] * (.82 + g * .25 + broad(x, y) * .1) * (v > .9 ? .5 : 1), 1 - v * .8, .78);
-    }, 4];
-  },
-  tiles(R) { // plain clay tiles with rounded tails
-    const C = SIZE / 16, W = SIZE / 10, fine = noise(R, 160), moss = noise(R, 11), tone = [];
-    for (let i = 0; i < 160; i++) tone.push(.72 + R() * .38);
-    return [(x, y, o) => {
-      let row = (y / C) | 0, v = y / C - row;
-      const u = ((x + (row % 2) * W / 2) % W) / W, tail = (u - .5) * (u - .5) * .7;
-      if (v < tail) { row = (row + 15) % 16; v += 1; } // the course below shows under the curve
-      const col = (((x + (row % 2) * W / 2) / W) | 0) % 10, n = fine(x, y), gap = u < .035 || u > .965, m = Math.max(0, moss(x, y) - .68) * 1.1;
-      const k = tone[row * 10 + col] * (.85 + n * .25) * (gap ? .55 : 1) * (v > .92 && v < 1.2 ? .62 : 1);
-      set(o, [222 - m * 130, 212 - m * 50, 200 - m * 140], k, (1 - Math.min(v, 1.2) * .65) * (gap ? .5 : 1), .72 + m * .4);
-    }, 4];
-  },
-  thatch(R) {
-    const straw = noise(R, 256), clump = noise(R, 64), broad = noise(R, 7), C = SIZE / 5;
-    return [(x, y, o) => {
-      const s = straw(x, (y * .09) % SIZE), c = clump(x, (y * .3) % SIZE), v = ((y + c * 30) % C) / C, k = (.55 + s * .65) * (.8 + broad(x, y) * .35) * (v < .08 ? .68 : 1);
-      set(o, [176, 144, 92], k, s * .6 + c * .3 + (1 - v) * .2, .98);
-    }, 4];
-  },
-};
-function material(name, seed, extra) {
-  const [fn, strength] = PAINTERS[name](rng(seed));
-  return new THREE.MeshStandardMaterial({ ...surface(fn, strength), vertexColors: true, metalness: 0, ...extra });
-}
+/** the textures of one material, from the painter's pixels */
+const maps = ({ size, map, normalMap, roughnessMap }) => ({ map: data(map, size, true), normalMap: data(normalMap, size, false), roughnessMap: data(roughnessMap, size, false) });
 /** a small sky for the window panes to reflect */
 function skyReflection() {
   const w = 64, h = 32, px = new Uint8Array(w * h * 4), R = rng(5);
@@ -168,28 +56,40 @@ function glassMaterial() {
 }
 
 /* ---------- geometry ---------- */
+/** triangles collected straight into typed arrays: there are millions of numbers here, and phones feel every one */
+const spare = new Map(); // outgrown arrays by length, for the next batch that reaches that size
 class Batch {
-  constructor() { this.p = []; this.n = []; this.u = []; this.c = []; }
+  constructor() { this.count = 0; this.room = 0; }
+  grow() {
+    const more = (a, n) => {
+      const b = spare.get(n)?.pop() || new Float32Array(n);
+      if (a) { b.set(a); const l = spare.get(a.length); l ? l.push(a) : spare.set(a.length, [a]); }
+      return b;
+    }, room = this.room = this.room * 2 || 96;
+    this.p = more(this.p, room * 3); this.n = more(this.n, room * 3); this.u = more(this.u, room * 2); this.c = more(this.c, room * 3);
+  }
   /** one triangle, wound so that its normal agrees with `hint` */
   tri(a, b, c, ta, tb, tc, hint, col) {
     const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
     let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-    const l = Math.hypot(nx, ny, nz);
+    const l = Math.sqrt(nx * nx + ny * ny + nz * nz);
     if (!(l > 1e-7)) return;
     nx /= l; ny /= l; nz /= l;
-    if (nx * hint[0] + ny * hint[1] + nz * hint[2] < 0) { [b, c] = [c, b]; [tb, tc] = [tc, tb]; nx = -nx; ny = -ny; nz = -nz; }
-    this.p.push(...a, ...b, ...c); this.u.push(...ta, ...tb, ...tc);
-    for (let i = 0; i < 3; i++) { this.n.push(nx, ny, nz); this.c.push(col.r, col.g, col.b); }
+    if (nx * hint[0] + ny * hint[1] + nz * hint[2] < 0) { let t = b; b = c; c = t; t = tb; tb = tc; tc = t; nx = -nx; ny = -ny; nz = -nz; }
+    if (this.count + 3 > this.room) this.grow();
+    const { p, n, u, c: q } = this, i = this.count * 3, k = this.count * 2;
+    p[i] = a[0]; p[i + 1] = a[1]; p[i + 2] = a[2]; p[i + 3] = b[0]; p[i + 4] = b[1]; p[i + 5] = b[2]; p[i + 6] = c[0]; p[i + 7] = c[1]; p[i + 8] = c[2];
+    u[k] = ta[0]; u[k + 1] = ta[1]; u[k + 2] = tb[0]; u[k + 3] = tb[1]; u[k + 4] = tc[0]; u[k + 5] = tc[1];
+    n[i] = n[i + 3] = n[i + 6] = nx; n[i + 1] = n[i + 4] = n[i + 7] = ny; n[i + 2] = n[i + 5] = n[i + 8] = nz;
+    q[i] = q[i + 3] = q[i + 6] = col.r; q[i + 1] = q[i + 4] = q[i + 7] = col.g; q[i + 2] = q[i + 5] = q[i + 8] = col.b;
+    this.count += 3;
   }
   quad(a, b, c, d, ta, tb, tc, td, hint, col) { this.tri(a, b, c, ta, tb, tc, hint, col); this.tri(a, c, d, ta, tc, td, hint, col); }
   mesh(mat) {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.u, 2));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3));
+    const g = new THREE.BufferGeometry(), N = this.count, set = (name, a, size) => g.setAttribute(name, new THREE.BufferAttribute(a.slice(0, N * size), size));
+    set('position', this.p, 3); set('normal', this.n, 3); set('uv', this.u, 2); set('color', this.c, 3);
     g.computeBoundingSphere();
-    this.p = this.n = this.u = this.c = []; // free the working copy
+    this.p = this.n = this.u = this.c = null; this.count = this.room = 0; // free the working copy
     const m = new THREE.Mesh(g, mat); m.castShadow = m.receiveShadow = true; m.matrixAutoUpdate = false;
     return m;
   }
@@ -260,15 +160,15 @@ class Clearance {
     const s = [a[0], a[1], b[0] - a[0], b[1] - a[1], half], m = 30 + half;
     for (let i = Math.floor((Math.min(a[0], b[0]) - m) / 40); i <= Math.floor((Math.max(a[0], b[0]) + m) / 40); i++)
       for (let j = Math.floor((Math.min(a[1], b[1]) - m) / 40); j <= Math.floor((Math.max(a[1], b[1]) + m) / 40); j++) {
-        const k = i + ',' + j; let l = this.g.get(k); if (!l) this.g.set(k, l = []); l.push(s);
+        const k = i * 65536 + j; let l = this.g.get(k); if (!l) this.g.set(k, l = []); l.push(s);
       }
   }
   /** distance to the nearest carriageway edge (exact below 30 m, otherwise >= 30) */
   at(x, z) {
     let best = 30, px = 0, pz = 0;
-    for (const s of this.g.get(Math.floor(x / 40) + ',' + Math.floor(z / 40)) || []) {
+    for (const s of this.g.get(Math.floor(x / 40) * 65536 + Math.floor(z / 40)) || []) {
       const t = clamp(((x - s[0]) * s[2] + (z - s[1]) * s[3]) / (s[2] * s[2] + s[3] * s[3] || 1), 0, 1);
-      const qx = s[0] + s[2] * t, qz = s[1] + s[3] * t, d = Math.hypot(x - qx, z - qz) - s[4];
+      const qx = s[0] + s[2] * t, qz = s[1] + s[3] * t, ex = x - qx, ez = z - qz, d = Math.sqrt(ex * ex + ez * ez) - s[4];
       if (d < best) { best = d; px = qx; pz = qz; }
     }
     this.px = px; this.pz = pz; this.found = best < 30;
@@ -312,7 +212,8 @@ function clearRoads(world) {
   return { moved, left };
 }
 
-export function createBuildings(world) {
+/** `skip` 2 uses half-size wall textures */
+export async function createBuildings(world, { skip = 1 } = {}) {
   const slid = clearRoads(world);
   const drive = new Clearance(), all = new Clearance();
   const addRoad = (c, r, half) => { for (let i = 1; i < r.pts.length; i++) c.add(r.pts[i - 1], r.pts[i], half); };
@@ -634,6 +535,7 @@ export function createBuildings(world) {
     for (const s of both ? [1, -1] : [1]) { const m = new THREE.Mesh(new THREE.PlaneGeometry(g.w, g.h), new THREE.MeshStandardMaterial({ map: t, roughness: .6 })); m.position.set(pos[0] - (s < 0 ? out[0] * .14 : 0), pos[1], pos[2] - (s < 0 ? out[2] * .14 : 0)); m.rotation.y = Math.atan2(out[0] * s, out[2] * s); kit.extra.add(m); }
   };
   for (const b of world.buildings) {
+    if (due()) await rest();
     const mid = b.poly.slice(0, -1).reduce((s, q, i, a) => [s[0] + q[0] / a.length, s[1] + q[1] / a.length], [0, 0]), special = houseFor(mid[0], mid[1]) || marks.get(b.id) || specFor(b);
     if (part.has(b.id)) continue; // drawn with its landmark
     if (special) {
@@ -653,6 +555,7 @@ export function createBuildings(world) {
   }
 
   layDrives(world, kit, detailed);
+  await rest();
   const close = buildClose(kit), bounds = buildBoundaries(kit, world.looks?.edges || [], world.looks?.misc || []);
   colliders.push(...bounds.colliders);
 
@@ -778,28 +681,31 @@ export function createBuildings(world) {
   /* ---- assemble: one mesh per material per chunk; fine joinery drops out with distance ---- */
   const group = new THREE.Group(); group.name = 'buildings'; group.userData.slid = slid; group.add(close, bounds.group, kit.extra);
   const glass = glassMaterial();
+  const material = async (name, extra) => new THREE.MeshStandardMaterial({ ...maps(await paint('wall', name, WALLS[name], skip)), vertexColors: true, metalness: 0, ...extra });
   const mats = {
-    brick: material('brick', 11), flint: material('flint', 12, { envMapIntensity: .5 }), stock: material('stock', 17), paving: material('paving', 18, { polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -10 }), gravel: material('gravel', 19, { polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }), stone: material('stone', 20), render: material('render', 13), board: material('board', 14),
-    tiles: material('tiles', 15, { side: THREE.DoubleSide }), thatch: material('thatch', 16, { side: THREE.DoubleSide }), glass,
+    brick: await material('brick'), flint: await material('flint', { envMapIntensity: .5 }), stock: await material('stock'), paving: await material('paving', { polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -10 }), gravel: await material('gravel', { polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }), stone: await material('stone'), render: await material('render'), board: await material('board'),
+    tiles: await material('tiles', { side: THREE.DoubleSide }), thatch: await material('thatch', { side: THREE.DoubleSide }), glass,
     trim: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .6, metalness: 0, side: THREE.DoubleSide }),
   };
   mats.detail = mats.brick;
+  spare.clear();
   const lods = [], plain = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .9, metalness: 0, side: THREE.DoubleSide });
   for (const k of new Set([...cells.keys(), ...far.keys()])) {
+    if (due()) await rest();
     const c = cells.get(k) || far.get(k), x = (c.i + .5) * CHUNK, z = (c.j + .5) * CHUNK, lod = new THREE.LOD(), near = new THREE.Group(), y = world.heightAt(x, z);
     lod.position.set(x, y, z); near.position.set(-x, -y, -z);
     for (const [name, mat] of Object.entries(mats)) {
-      if (!cells.get(k)?.[name]?.p.length) continue;
+      if (!cells.get(k)?.[name]?.count) continue;
       const mesh = c[name].mesh(mat); mesh.name = name;
       if (name === 'trim' || name === 'detail') mesh.castShadow = false;
       near.add(mesh);
     }
-    const B = far.get(k)?.all, away = B?.p.length ? B.mesh(plain) : new THREE.Object3D();
+    const B = far.get(k)?.all, away = B?.count ? B.mesh(plain) : new THREE.Object3D();
     away.name = 'far'; away.castShadow = false; away.position.copy(near.position); away.updateMatrix();
     lod.addLevel(near, 0, .04); lod.addLevel(away, DETAIL, .04); lods.push(lod);
     group.add(lod);
   }
-  if (sign.p.length) {
+  if (sign.count) {
     const t = new THREE.CanvasTexture(atlas); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
     const mesh = sign.mesh(new THREE.MeshStandardMaterial({ map: t, vertexColors: true, roughness: .5 })); mesh.name = 'sign';
     group.add(mesh);

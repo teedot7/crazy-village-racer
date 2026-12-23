@@ -1,20 +1,14 @@
 // Terrain, land use, water, roads and the racing circuit ribbon.
 import { tarmacOf } from './ashley.js';
 import * as THREE from 'three';
-import { rng, pointInPoly, clamp, lerp } from './geo.js';
+import { pointInPoly, clamp, lerp } from './geo.js';
+import { due, rest } from './pace.js';
+import { paint } from './painting.js';
 
 const SEG = 3;
 // terrain: cells per chunk, index strides, and the distance at which each gives way to the next
 const CHUNK = 32, STRIDES = [1, 2, 4, 8], RANGE = [220, 500, 1100], BLOCK = 4;
-// muted, late-summer English palette (sRGB)
-const AREA_COL = { farmland: 0x9a8f5c, meadow: 0x72813f, grass: 0x647c3a, grassland: 0x7f8248, wood: 0x46502e, forest: 0x3d4829,
-  scrub: 0x5c6838, residential: 0x6b7b40, school: 0x6d8140, farmyard: 0x84745a, parking: 0x77746b, bicycle_parking: 0x77746b,
-  commercial: 0x858178, quarry: 0xa2977f, brownfield: 0x7e6e52, grave_yard: 0x586c3c, recreation_ground: 0x647f3a };
-const GRASS = 0x6b7a3c;
-// farmland: [colour, row type]  1 ploughed, 2 young crop in drills, 3 stubble, 0 ley/pasture
-const FIELDS = [[0x7a5f43, 1], [0x6f5840, 1], [0x7c8444, 2], [0xa89656, 2], [0xb3a06a, 3], [0xa89868, 3], [0x71803e, 0], [0x8a8a4a, 0]];
-
-// ---- procedural textures ----------------------------------------------------
+// ---- textures (painted in paint.js) ------------------------------------------
 const sharp = new Set(); // the textures filtered anisotropically, so quality can turn that down
 function setup(t, srgb, nearest) {
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -27,125 +21,6 @@ function setup(t, srgb, nearest) {
   return t;
 }
 const dataTex = (data, w, h, srgb, nearest) => setup(new THREE.DataTexture(data, w, h, THREE.RGBAFormat), srgb, nearest);
-
-/** tileable fractal value noise, stretched to 0..1 */
-function fbm(N, cells, octaves, r) {
-  const out = new Float32Array(N * N);
-  for (let o = 0, amp = 1; o < octaves; o++, amp *= .55) {
-    const c = cells << o, g = new Float32Array(c * c);
-    for (let i = 0; i < c * c; i++) g[i] = r() * amp;
-    const i0 = new Int32Array(N), i1 = new Int32Array(N), f = new Float32Array(N);
-    for (let x = 0; x < N; x++) { const u = x * c / N, k = u | 0, t = u - k; i0[x] = k; i1[x] = (k + 1) % c; f[x] = t * t * (3 - 2 * t); }
-    for (let y = 0; y < N; y++) {
-      const a = i0[y] * c, b = i1[y] * c, fy = f[y];
-      for (let x = 0; x < N; x++) {
-        const p = i0[x], q = i1[x], fx = f[x], top = g[a + p] + (g[a + q] - g[a + p]) * fx, bot = g[b + p] + (g[b + q] - g[b + p]) * fx;
-        out[y * N + x] += top + (bot - top) * fy;
-      }
-    }
-  }
-  let lo = 1e9, hi = -1e9;
-  for (const v of out) { if (v < lo) lo = v; if (v > hi) hi = v; }
-  for (let i = 0; i < out.length; i++) out[i] = (out[i] - lo) / (hi - lo);
-  return out;
-}
-
-/** four independent noise channels */
-function noiseTex(r) {
-  const N = 256, d = new Uint8Array(N * N * 4);
-  for (let c = 0; c < 4; c++) { const f = fbm(N, c === 3 ? 32 : 8, c === 3 ? 3 : 5, r); for (let i = 0; i < N * N; i++) d[i * 4 + c] = f[i] * 255; }
-  return dataTex(d, N, N);
-}
-
-/** visit the pixels of a wrapped, slightly irregular disc; q = 0 at centre, 1 at rim */
-function disc(N, cx, cy, rad, squash, fn) {
-  const R = Math.ceil(rad);
-  for (let y = -R; y <= R; y++) for (let x = -R; x <= R; x++) {
-    const q = (x * x + y * y * squash) / (rad * rad);
-    if (q <= 1) fn((((cy + y) | 0) + N) % N * N + (((cx + x) | 0) + N) % N, q);
-  }
-}
-
-function normalTex(h, N, strength) {
-  const d = new Uint8Array(N * N * 4);
-  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-    const i = y * N + x;
-    const gx = (h[y * N + (x + 1) % N] - h[y * N + (x + N - 1) % N]) * strength, gy = (h[(y + 1) % N * N + x] - h[(y + N - 1) % N * N + x]) * strength;
-    const l = 127 / Math.sqrt(gx * gx + gy * gy + 1);
-    d[i * 4] = 128 - gx * l; d[i * 4 + 1] = 128 - gy * l; d[i * 4 + 2] = 128 + l; d[i * 4 + 3] = 255;
-  }
-  return dataTex(d, N, N);
-}
-
-/** a bed of stones: {map, normalMap, roughnessMap} covering about 4 m */
-function stoneSet(r, o) {
-  const N = 512, col = new Float32Array(N * N * 3), h = new Float32Array(N * N), rough = new Float32Array(N * N);
-  const grain = fbm(N, 128, 2, r), blot = fbm(N, 6, 3, r);
-  for (let i = 0; i < N * N; i++) {
-    const v = (grain[i] - .5) * 30 + (blot[i] - .5) * 14;
-    for (let c = 0; c < 3; c++) col[i * 3 + c] = o.base[c] + v;
-    h[i] = grain[i] * .25; rough[i] = .93;
-  }
-  for (let s = 0; s < o.count; s++) {
-    const k = r(), rad = o.min + (o.max - o.min) * k * k * k, tone = o.tones[r() * o.tones.length | 0], sh = (r() - .5) * o.vary, top = .4 + r() * .6, sm = .7 + r() * .22;
-    disc(N, r() * N, r() * N, rad, .6 + r(), (i, q) => {
-      const hh = top * (1 - q * q * .7);
-      if (hh < h[i]) return;
-      h[i] = hh; rough[i] = sm;
-      const e = 1 - q * .18;
-      for (let c = 0; c < 3; c++) col[i * 3 + c] = (tone[c] + sh) * e;
-    });
-  }
-  const map = new Uint8Array(N * N * 4), rm = new Uint8Array(N * N * 4);
-  for (let i = 0; i < N * N; i++) {
-    for (let c = 0; c < 3; c++) map[i * 4 + c] = clamp(col[i * 3 + c], 0, 255);
-    map[i * 4 + 3] = 255;
-    rm[i * 4] = rm[i * 4 + 1] = rm[i * 4 + 2] = rough[i] * 255; rm[i * 4 + 3] = 255;
-  }
-  return { map: dataTex(map, N, N, true), normalMap: normalTex(h, N, o.bump), roughnessMap: dataTex(rm, N, N) };
-}
-
-/** road repairs over 32 m: R patch tone (128 = none), G tar seams, B cracks */
-function wearTex(r) {
-  const N = 512, d = new Uint8Array(N * N * 4);
-  for (let i = 0; i < N * N; i++) { d[i * 4] = 128; d[i * 4 + 3] = 255; }
-  const put = (x, y, c, v) => { d[((((y | 0) % N) + N) % N * N + (((x | 0) % N) + N) % N) * 4 + c] = v; };
-  /** wandering line */
-  const walk = (x, y, a, len, c, v, wide, jitter, branch) => {
-    for (let k = 0; k < len; k++) {
-      a += (r() - .5) * jitter; x += Math.cos(a); y += Math.sin(a);
-      for (let w = 0; w < wide; w++) put(x + w * Math.sin(a), y - w * Math.cos(a), c, v);
-      if (branch && r() < .025) walk(x, y, a + (r() < .5 ? 1.2 : -1.2), len * .25, c, v * .8, 1, jitter, false);
-    }
-  };
-  for (let n = 0; n < 9; n++) {
-    const x = r() * N | 0, y = r() * N | 0, w = 14 + r() * 50 | 0, h = 20 + r() * 90 | 0, tone = r() < .6 ? 70 + r() * 35 : 150 + r() * 30;
-    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) put(x + i, y + j, 0, tone);
-    for (let i = 0; i <= w; i++) { put(x + i, y, 1, 230); put(x + i, y + h, 1, 230); }
-    for (let j = 0; j <= h; j++) { put(x, y + j, 1, 230); put(x + w, y + j, 1, 230); }
-  }
-  for (let n = 0; n < 9; n++) walk(r() * N, r() * N, r() * 6.3, 60 + r() * 220, 1, 255, 2, .25, false);
-  for (let n = 0; n < 26; n++) walk(r() * N, r() * N, r() * 6.3, 30 + r() * 120, 2, 255, 1, .9, true);
-  for (let n = 0; n < 7; n++) { const x = r() * N, y = r() * N; for (let k = 0; k < 22; k++) walk(x + r() * 30, y + r() * 30, r() * 6.3, 8 + r() * 12, 2, 200, 1, 1.2, false); } // crazing
-  return dataTex(d, N, N);
-}
-
-/** ground cover detail, about 4 m: R grass blades, G leaf litter, B soil clods */
-function coverTex(r) {
-  const N = 512, d = new Uint8Array(N * N * 4), h = new Float32Array(N * N);
-  const tuft = fbm(N, 24, 3, r), clod = fbm(N, 40, 3, r);
-  for (let i = 0; i < N * N; i++) { d[i * 4] = 70 + tuft[i] * 70; d[i * 4 + 1] = 90; d[i * 4 + 2] = clod[i] * 255; d[i * 4 + 3] = 255; h[i] = tuft[i] * .6 + clod[i] * .25; }
-  for (let n = 0; n < 9000; n++) { // blades
-    let x = r() * N, y = r() * N;
-    const a = r() * 6.3, dx = Math.cos(a), dy = Math.sin(a), len = 5 + r() * 11, v = 80 + r() * 175;
-    for (let k = 0; k < len; k++, x += dx, y += dy) {
-      const i = (((y | 0) + N) % N) * N + (((x | 0) + N) % N);
-      d[i * 4] = v * (.7 + .3 * k / len); h[i] += .18;
-    }
-  }
-  for (let n = 0; n < 2600; n++) { const v = 30 + r() * 225; disc(N, r() * N, r() * N, 2 + r() * 5, 1 + r() * 3, (i, q) => { d[i * 4 + 1] = v * (1 - q * .35); }); }
-  return { map: dataTex(d, N, N), normalMap: normalTex(h, N, 1.6) };
-}
 
 const chevronTex = () => {
   const c = document.createElement('canvas'); c.width = 128; c.height = 96;
@@ -453,64 +328,8 @@ function dashes(buf, pts, off) {
   }
 }
 
-/** land colour + woodland weight, and field row direction/type, rasterised over the map */
-function landMaps(world) {
-  const b = world.bounds, W = 1024, H = 768, sx = (b.x1 - b.x0) / W, sz = (b.z1 - b.z0) / H, r = rng(7);
-  const land = new Uint8Array(W * H * 4), field = new Uint8Array(W * H * 4), c = new THREE.Color();
-  const rgb = hex => { c.setHex(hex, THREE.LinearSRGBColorSpace); return [c.r * 255, c.g * 255, c.b * 255]; }; // raw sRGB bytes
-  const base = rgb(GRASS);
-  for (let i = 0; i < W * H; i++) { land[i * 4] = base[0]; land[i * 4 + 1] = base[1]; land[i * 4 + 2] = base[2]; field[i * 4 + 3] = 255; }
-  const areas = world.areas.filter(a => AREA_COL[a.kind] !== undefined).map(a => {
-    let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9, long = 0, angle = 0;
-    for (let i = 0; i < a.poly.length; i++) {
-      const [x, z] = a.poly[i];
-      x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z);
-      if (i) { const dx = x - a.poly[i - 1][0], dz = z - a.poly[i - 1][1], l = Math.hypot(dx, dz); if (l > long) { long = l; angle = Math.atan2(dz, dx); } }
-    }
-    return { a, z0, z1, angle, size: (x1 - x0) * (z1 - z0) };
-  }).sort((p, q) => q.size - p.size);
-  const xs = [];
-  for (const { a, z0, z1, angle } of areas) {
-    const wood = a.kind === 'wood' || a.kind === 'forest' ? 255 : a.kind === 'scrub' ? 110 : 0;
-    let hex = AREA_COL[a.kind], type = 0;
-    if (a.kind === 'farmland') [hex, type] = FIELDS[r() * FIELDS.length | 0];
-    const col = rgb(hex), shade = .93 + r() * .14, P = a.poly;
-    // rows run along the longest side: store the direction across them
-    const across = ((angle + Math.PI / 2) % Math.PI + Math.PI) % Math.PI / Math.PI * 255;
-    for (let j = Math.max(0, Math.ceil((z0 - b.z0) / sz - .5)); j < H; j++) {
-      const z = b.z0 + (j + .5) * sz;
-      if (z > z1) break;
-      xs.length = 0;
-      for (let i = 0, k = P.length - 1; i < P.length; k = i++) if ((P[i][1] > z) !== (P[k][1] > z)) xs.push(P[i][0] + (P[k][0] - P[i][0]) * (z - P[i][1]) / (P[k][1] - P[i][1]));
-      xs.sort((p, q) => p - q);
-      for (let s = 0; s + 1 < xs.length; s += 2) {
-        const e = Math.min(W - 1, Math.floor((xs[s + 1] - b.x0) / sx - .5));
-        for (let i = Math.max(0, Math.ceil((xs[s] - b.x0) / sx - .5)); i <= e; i++) {
-          const k = (j * W + i) * 4;
-          land[k] = col[0] * shade; land[k + 1] = col[1] * shade; land[k + 2] = col[2] * shade; land[k + 3] = wood;
-          field[k] = across; field[k + 1] = type * 80;
-        }
-      }
-    }
-  }
-  // headland: no rows right at a field edge
-  const kind = new Uint8Array(W * H);
-  for (let i = 0; i < W * H; i++) kind[i] = field[i * 4 + 1];
-  for (let j = 1; j < H - 1; j++) for (let i = 1; i < W - 1; i++) {
-    const k = j * W + i, v = kind[k];
-    if (v && (kind[k - 1] !== v || kind[k + 1] !== v || kind[k - W] !== v || kind[k + W] !== v)) field[k * 4 + 1] = 0;
-  }
-  // soften the joins between land uses (separable 1-2-1)
-  const tmp = new Uint8Array(land.length);
-  for (const [from, to, step] of [[land, tmp, 4], [tmp, land, W * 4]]) {
-    const n = from.length;
-    for (let i = 0; i < n; i++) to[i] = (from[i < step ? i : i - step] + 2 * from[i] + from[i + step < n ? i + step : i] + 2) >> 2;
-  }
-  return { land: dataTex(land, W, H, true), field: dataTex(field, W, H, false, true) };
-}
-
 /** chunked, level-of-detail terrain. All chunks share one set of vertex attributes. */
-function buildTerrain(world, mat) {
+async function buildTerrain(world, mat) {
   const t = world.terrain, b = world.bounds;
   // coarse height grids are subdivided (whole steps, so grid lines coincide); fine ones are used as they are
   const sub = (span, n, want) => span / (n - 1) > 12 ? Math.max(1, Math.round(want / (n - 1))) : 1;
@@ -542,6 +361,8 @@ function buildTerrain(world, mat) {
       : y0[k + nx + 1] + (y0[k + nx] - y0[k + nx + 1]) * (1 - f) + (y0[k + 1] - y0[k + nx + 1]) * (1 - g);
   };
 
+  await rest();
+
   // nodes under roads and water: no coarser level may rise above stride 1 there
   const mask = new Uint8Array(N), step = Math.min(dx, dz) / 2;
   const mark = (x, z) => {
@@ -558,7 +379,7 @@ function buildTerrain(world, mat) {
       }
     }
   };
-  for (const r of world.roads) along(r.pts, r.width / 2 + 1.5);
+  for (const r of world.roads) { along(r.pts, r.width / 2 + 1.5); if (due()) await rest(); }
   for (const c of world.circuits) along([...c.pts, c.pts[0]], c.width / 2 + 1.5);
   for (const l of world.lines) if (l.kind === 'stream') along(l.pts, 2.5);
   for (const a of world.areas) if (a.kind === 'water' || a.kind === 'fountain') {
@@ -566,6 +387,8 @@ function buildTerrain(world, mat) {
     const xs = a.poly.map(p => p[0]), zs = a.poly.map(p => p[1]);
     for (let z = Math.min(...zs); z < Math.max(...zs); z += dz) for (let x = Math.min(...xs); x < Math.max(...xs); x += dx) if (pointInPoly(x, z, a.poly)) mark(x, z);
   }
+
+  await rest();
 
   // one node set per stride: coarse ones are pushed down where they would bury a road
   const nodes = (n, s) => { const a = []; for (let i = 0; i < n - 1; i += s) a.push(i); a.push(n - 1); return a; };
@@ -588,6 +411,8 @@ function buildTerrain(world, mat) {
     }
     return { s, ix, iz, w, d, y, base };
   });
+
+  await rest();
 
   // chunk borders: how far down the vertical skirts must reach to close any pairing of levels
   const lines = new Map(), W8 = STRIDES[STRIDES.length - 1];
@@ -651,6 +476,7 @@ function buildTerrain(world, mat) {
   const add = g => { const m = new THREE.Mesh(g, mat); m.name = 'terrain'; m.receiveShadow = true; m.matrixAutoUpdate = false; object.add(m); return m; };
 
   for (const c of chunks) {
+    if (due()) await rest();
     let lo = 1e9, hi = -1e9;
     const indices = c.lod.map(({ L, a0, a1, b0, b1, loop, first }) => {
       const { w, base, y } = L, out = new Uint32Array((a1 - a0) * (b1 - b0) * 6 + loop.length * 6);
@@ -826,15 +652,12 @@ function buildCircuit(world, c, M, ground) {
   return g;
 }
 
-export function createGround(world, circuit) {
+export async function createGround(world, circuit) {
   const group = new THREE.Group(); group.name = 'ground';
-  const r = rng(11);
   const lam = o => new THREE.MeshLambertMaterial(o);
-  const noise = noiseTex(r), wear = wearTex(r), cover = coverTex(r), maps = landMaps(world);
-  const asphalt = stoneSet(r, { base: [88, 87, 86], count: 16000, min: 1.4, max: 4.6, vary: 30, bump: 2.2,
-    tones: [[112, 110, 106], [96, 95, 94], [78, 78, 80], [128, 120, 108], [66, 66, 68], [104, 92, 84], [150, 146, 136]] });
-  const gravel = stoneSet(r, { base: [132, 114, 88], count: 7000, min: 2, max: 9, vary: 36, bump: 3.5,
-    tones: [[158, 142, 116], [134, 122, 104], [112, 98, 80], [176, 164, 140], [128, 96, 68], [100, 96, 90]] });
+  const tex = t => dataTex(t.data, t.w, t.h, t.srgb, t.nearest), all = o => Object.fromEntries(Object.entries(o).map(([k, t]) => [k, tex(t)]));
+  const px = await paint('ground'), maps = all(await paint('landMaps', world.bounds, world.areas));
+  const noise = tex(px.noise), wear = tex(px.wear), cover = all(px.cover), asphalt = all(px.asphalt), gravel = all(px.gravel);
   const wet = { value: 0 };
   const shared = { uWet: wet, uNoise: { value: noise } };
   const b = world.bounds;
@@ -843,7 +666,7 @@ export function createGround(world, circuit) {
   const M = {
     terrain: surface('terrain', { map: cover.map, normalMap: cover.normalMap, normalScale: new THREE.Vector2(.7, .7), roughness: .96 }, shared, TERRAIN_BODY, 0,
       { uLand: { value: maps.land }, uField: { value: maps.field }, uBounds: { value: new THREE.Vector4(b.x0, b.z0, b.x1 - b.x0, b.z1 - b.z0) } }, TERRAIN_DECL),
-    water: surface('water', { color: 0x33494a, roughness: .12, normalMap: normalTex(fbm(256, 8, 4, r), 256, 5), normalScale: new THREE.Vector2(.25, .25) }, shared, WATER_BODY, 1),
+    water: surface('water', { color: 0x33494a, roughness: .12, normalMap: tex(px.water), normalScale: new THREE.Vector2(.25, .25) }, shared, WATER_BODY, 1),
     dirt: surface('dirt', { ...gravel }, shared, trackBody(false, 'vec3(0.72, 0.56, 0.40)'), 1, veg, vegDecl),
     verge: surface('verge', { ...gravel }, shared, VERGE_BODY, 1, veg, vegDecl),
     gravel: surface('gravel', { ...gravel }, shared, trackBody(true, 'vec3(1.0)'), 2, veg, vegDecl),
@@ -854,7 +677,7 @@ export function createGround(world, circuit) {
     solid: lam({ vertexColors: true }),
     sign: lam({ map: chevronTex(), side: THREE.DoubleSide }),
   };
-  const terrain = buildTerrain(world, M.terrain);
+  const terrain = await buildTerrain(world, M.terrain);
   group.add(terrain.object);
 
   const water = new Buf(world);
@@ -865,6 +688,7 @@ export function createGround(world, circuit) {
   const PATHS = ['footway', 'path', 'bridleway', 'cycleway', 'steps'];
   for (const buf of [water, dirt, grit, verge, road, line]) buf.ground = terrain.heightAt;
   for (const w0 of world.roads) {
+    if (due()) await rest();
     const pts = tarmacOf(w0); if (!pts) continue;
     const w = pts === w0.pts ? w0 : { ...w0, pts };
     if (PATHS.includes(w.kind)) ribbon(dirt, w.pts, w.width + .3, .04);
@@ -877,7 +701,7 @@ export function createGround(world, circuit) {
     }
   }
   for (const [buf, mat, name] of [[water, M.water, 'water'], [dirt, M.dirt, 'dirt'], [verge, M.verge, 'verge'], [grit, M.gravel, 'gravel'], [road, M.asphalt, 'asphalt'], [line, M.line, 'line']])
-    if (buf.count) group.add(...buf.tiles(mat, name));
+    if (buf.count) { group.add(...buf.tiles(mat, name)); await rest(); }
 
   let current = null, id = null;
   function setCircuit(c) {

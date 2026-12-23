@@ -32,6 +32,7 @@ The Graphics setting is Auto by default, which picks the faster, plainer picture
 
 - `js/` – the game. `buildings.js` makes the houses, `ashley.js` is the hand-built Ashley Hill Place, `nature.js` the trees and hedges.
 - `data/` – the village: ground heights, tree heights, roads and buildings.
+  The game downloads the two small `.pack` files made from the rest. **After changing anything else in `data/`, run `node tools/pack-data.mjs`**, or the change will not show.
 - `tools/` – scripts that made the files in `data/`.
 - `CONTRACT.md` – how the parts of the code fit together.
 

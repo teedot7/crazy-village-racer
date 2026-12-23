@@ -46,3 +46,11 @@ Terrain mesh must sample `world.heightAt` (sink it 0.25 under roads if needed). 
 - `traffic.js` `createTraffic(world) -> {group, states:[state], update(dt,{player,active,circuit}), reset(), setCount(n)}` ordinary cars, tractor, post van, cyclist-free; keeps LEFT, stops for the player, free roam only.
 - `showoff.js` `createShowoff(root,scene,world) -> {update(dt,state,mode), reset(), on('score'|'trap'|'token',fn), group, setActive(b)}` drift score combos, speed traps, 30 hidden tokens on the map.
 - `replay.js` `createReplay() -> {record(t,states), clear(), start(), stop(), playing, update(dt,states,camera,world) -> bool, length}` plus `createPhotoMode(camera,dom,renderer) -> {enter(state), exit(), active, update(dt), snap()}`.
+
+## Added: fast loading
+- Order: `index.html` splash -> menu (needs only `data/core.pack`) -> village built behind the menu -> shaders compiled -> ready. main.js holds a menu button that needs the village (`start`, `career`, `editor`...) and fires it again once ready.
+- `createGround`, `createBuildings` and `createNature` are ASYNC. Long loops in them call `if (due()) await rest()` (`pace.js`) so the menu stays responsive. Never yield between statements that share scratch state.
+- `geo.js` `openWorld() -> {world, land}`: roads, buildings and circuits at once; heights, canopy, `world.trees` and `world.hedges` only after `await land`. Browsers without DecompressionStream use `loadWorld()` and the plain files.
+- `paint.js` paints textures as plain pixels: no DOM, no three.js, it runs in workers. Ask for one with `paint(job, ...args)` from `painting.js`; `early.js` starts them all before the game has downloaded.
+- A new module that main.js imports at start-up also needs a `modulepreload` line in `index.html`.
+- `world._grid` keys are numbers: `floor(x/40)*65536 + floor(z/40)`.

@@ -82,7 +82,7 @@ function surfaceAt(x,z,world,circuit,hint){
  const lane=!!circuit&&hint!=null&&circuit.project(x,z,hint).dist<=circuit.width/2+.5;
  let out=GRASS,near=1e9,nearLoose=false;
  if(world&&world._grid){const gx=Math.floor(x/40),gz=Math.floor(z/40);
-  for(let p=-1;p<2;p++)for(let q=-1;q<2;q++){const list=world._grid.get((gx+p)+','+(gz+q));if(!list)continue;
+  for(let p=-1;p<2;p++)for(let q=-1;q<2;q++){const list=world._grid.get((gx+p)*65536+gz+q);if(!list)continue;
    for(const s of list){const kind=s.r.kind,foot=NOT_ROAD.has(kind);if(foot&&!(lane&&kind==='bridleway'))continue;
     const dx=s.b[0]-s.a[0],dz=s.b[1]-s.a[1],t=clamp(((x-s.a[0])*dx+(z-s.a[1])*dz)/(dx*dx+dz*dz||1),0,1),d=Math.hypot(x-s.a[0]-dx*t,z-s.a[1]-dz*t)-s.r.width/2,loose=LOOSE.has(kind);
     if(d<=.7)out=Math.min(out,loose?GRAVEL:TARMAC);
