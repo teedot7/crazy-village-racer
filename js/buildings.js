@@ -271,7 +271,44 @@ class Clearance {
   }
 }
 
+/** Map outlines and lane widths disagree by a metre or two in places: slide buildings that stand in the carriageway back to its edge. */
+function clearRoads(world) {
+  const lane = new Clearance(), GAP = .6, left = [];
+  let moved = 0;
+  for (const r of world.roads) if (!FOOT.has(r.kind) || WIDE.has(r.kind)) for (let i = 1; i < r.pts.length; i++) lane.add(r.pts[i - 1], r.pts[i], r.width / 2);
+  for (const c of world.circuits) for (let i = 0; i < c.pts.length; i++) lane.add(c.pts[i], c.pts[(i + 1) % c.pts.length], c.width / 2);
+  const worst = (p, dx, dz) => {
+    let w = null;
+    for (let i = 0; i < p.length; i++) {
+      const a = p[i], b = p[(i + 1) % p.length], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / .7));
+      for (let k = 0; k < n; k++) { const x = a[0] + (b[0] - a[0]) * k / n + dx, z = a[1] + (b[1] - a[1]) * k / n + dz, d = lane.at(x, z); if (!w || d < w.d) w = { d, px: lane.px, pz: lane.pz }; }
+    }
+    return w;
+  };
+  for (const b of world.buildings) {
+    const p = b.poly, c = p.reduce((s, q) => [s[0] + q[0] / p.length, s[1] + q[1] / p.length], [0, 0]);
+    if (houseFor(c[0], c[1])) continue;
+    let dx = 0, dz = 0, w = worst(p, 0, 0);
+    if (w.d > .5) continue;
+    const first = w.d;
+    for (let n = 0; n < 25 && w.d < GAP - .05; n++) {
+      const cd = lane.at(c[0] + dx, c[1] + dz), near = cd < 30 && Math.hypot(lane.px - w.px, lane.pz - w.pz) < 25;
+      let ux = c[0] + dx - (near ? lane.px : w.px), uz = c[1] + dz - (near ? lane.pz : w.pz); const l = Math.hypot(ux, uz) || 1;
+      ux /= l; uz /= l; dx += ux * (GAP - w.d); dz += uz * (GAP - w.d); w = worst(p, dx, dz);
+    }
+    const far = Math.hypot(dx, dz);
+    if (w.d < 0 || far > 8) { // hemmed in between two lanes: trim it instead
+      let k = .95, q; for (; k > .55; k -= .05) { q = p.map(v => [c[0] + (v[0] - c[0]) * k, c[1] + (v[1] - c[1]) * k]); if (worst(q, 0, 0).d >= .1) break; }
+      if (k > .55) { b.poly = q; moved++; } else left.push({ id: b.id, x: c[0], z: c[1], depth: -first, far });
+      continue;
+    }
+    b.poly = p.map(q => [q[0] + dx, q[1] + dz]); moved++;
+  }
+  return { moved, left };
+}
+
 export function createBuildings(world) {
+  const slid = clearRoads(world);
   const drive = new Clearance(), all = new Clearance();
   const addRoad = (c, r, half) => { for (let i = 1; i < r.pts.length; i++) c.add(r.pts[i - 1], r.pts[i], half); };
   for (const r of world.roads) {
@@ -697,7 +734,7 @@ export function createBuildings(world) {
   });
 
   /* ---- assemble: one mesh per material per chunk; fine joinery drops out with distance ---- */
-  const group = new THREE.Group(); group.name = 'buildings'; group.add(close);
+  const group = new THREE.Group(); group.name = 'buildings'; group.userData.slid = slid; group.add(close);
   const glass = glassMaterial();
   const mats = {
     brick: material('brick', 11), flint: material('flint', 12, { envMapIntensity: .5 }), stock: material('stock', 17), paving: material('paving', 18, { polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -10 }), gravel: material('gravel', 19, { polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }), stone: material('stone', 20), render: material('render', 13), board: material('board', 14),
