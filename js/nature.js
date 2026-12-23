@@ -30,6 +30,7 @@ function makeQueries(world) {
   };
   const drivable = world.roads.filter(r => !SOFT.has(r.kind));
   for (const r of world.roads) if (!SOFT.has(r.kind) || WIDE.has(r.kind)) addLine(r.pts, WIDE.has(r.kind) ? Math.max(r.width / 2, 3.5) : r.width / 2, false);
+  for (const d of world._drives || []) addLine([d.a, d.b], d.half - .3, false);
   // garage forecourts and the straight run from each to its nearest road
   const garages = [...(world._garageList ||= createGarages(world).list), ...(world._pumps || [])].map(g => {
     const n = world.nearestRoad(g.x, g.z, r => !SOFT.has(r.kind)) || g;
@@ -646,11 +647,18 @@ export function createNature(world, circuit) {
       for (const h of hedged.get(key(i + a, j + b)) || []) if (h.road !== road && Math.hypot(h.x - x, h.z - z) < r) return true;
     return false;
   };
-  // clipped garden hedges laid by hand
-  if (world.roads.some(r => r.id === 'ahp0')) for (const [pts, h] of HEDGES) for (let i = 1; i < pts.length; i++) {
+  // clipped garden hedges laid by hand or seen from the lane; a wall or fence seen there replaces the hedge
+  const noted = (world.looks?.edges || []).filter(e => e.pts?.length > 1);
+  for (const e of noted) if (e.type !== 'hedge') for (let i = 1; i < e.pts.length; i++) {
+    const [a, b] = [e.pts[i - 1], e.pts[i]], n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 2);
+    for (let k = 0; k <= n; k++) { const x = a[0] + (b[0] - a[0]) * k / n, z = a[1] + (b[1] - a[1]) * k / n; bucket(hedged, key(Math.floor(x / 4), Math.floor(z / 4))).push({ x, z, road: -3 }); }
+  }
+  const own = world.roads.some(r => r.id === 'ahp0') ? HEDGES : [], byHand = own.length;
+  for (const [ri, [pts, h]] of [...own, ...noted.filter(e => e.type === 'hedge').map(e => [e.pts, Math.min(2.6, Math.max(.7, e.h || 1.5))])].entries()) for (let i = 1; i < pts.length; i++) {
     const [a, b] = [pts[i - 1], pts[i]], l = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.ceil(l / 2.4), rot = -Math.atan2(b[1] - a[1], b[0] - a[0]);
     for (let k = 0; k < n; k++) {
       const x = a[0] + (b[0] - a[0]) * (k + .5) / n, z = a[1] + (b[1] - a[1]) * (k + .5) / n, tint = vary(.1);
+      if (ri >= byHand && (!clear(x, z, .8) || built(x, z, .6))) continue;
       bucket(hedged, key(Math.floor(x / 4), Math.floor(z / 4))).push({ x, z, road: -2 });
       put('hedge', x, Y(x, z), z, rot, l / n + .3, h / 1.1, .8, tint); stash(sprigs, 0, x, Y(x, z), z, rot, l / n + .3, h / 1.35, .82, tint);
     }

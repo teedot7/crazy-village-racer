@@ -138,8 +138,10 @@ const lerp = (a, b, t) => a + (b - a) * t;
 export function buildHouse(h, kit) {
   const { THREE, world, use, face, collide, TILE } = kit, C = x => new THREE.Color(x), UP = [0, 1, 0], white = C(0xffffff);
   const [vx, vz] = h.v, ux = vz, uz = -vx, at = (u, v) => [h.c[0] + ux * u + vx * v, h.c[1] + uz * u + vz * v];
-  const cell = use(h.c[0], h.c[1]), roofC = C(h.roof), hung = C(h.hung), trim = C(h.trim), doorC = C(h.door ?? 0x3a2a20), dark = C(0x2a2624), soot = C(0xa09488), pot = C(0xb4603f), lead = C(0x55585c);
-  const boards = C(0x7a5a40), WALL = { brick: ['brick', white], flint: ['flint', white], stock: ['stock', white], render: ['render', white], hung: ['tiles', hung], board: ['board', boards] };
+  const cell = use(h.c[0], h.c[1]), mainRoof = C(h.roof), hung = C(h.hung), trim = C(h.trim), doorC = C(h.door ?? 0x3a2a20), dark = C(0x2a2624), soot = C(0xa09488), pot = C(0xb4603f), lead = C(0x55585c);
+  const boards = C(0x7a5a40), WALL = { brick: ['brick', white], flint: ['flint', white], stock: ['stock', white], render: ['render', white], hung: ['tiles', hung], board: ['board', boards], orange: ['brick', new THREE.Color(1.22, 1.02, .82)], paint: ['render', C(0xf6f3ea)], cream: ['render', new THREE.Color(1, .9, .72)], wboard: ['board', C(0xf0ece0)], bboard: ['board', C(0x2f2b28)] };
+  let roofC = mainRoof;
+  const RT = h.thatch ? 'thatch' : 'tiles', edge = h.thatch ? roofC : trim;
   let floor = -1e9, low = 1e9;
   for (const w of h.wings) for (const u of [w.b[0], w.b[1]]) for (const v of [w.b[2], w.b[3]]) { const y = world.heightAt(...at(u, v)); floor = Math.max(floor, y); low = Math.min(low, y); }
   floor = Math.min(floor, low + .9);
@@ -154,21 +156,23 @@ export function buildHouse(h, kit) {
     B.quad(V(u0, v0, y1), V(u1, v0, y1), V(u1, v1, y1), V(u0, v1, y1), [0, 0], [(u1 - u0) / t, 0], [(u1 - u0) / t, (v1 - v0) / t], [0, (v1 - v0) / t], UP, col);
   };
   /** casement (or sash) window set in a real opening */
-  const window_ = (f, s, half, y0, y1, lights, wall, col) => {
-    const a = s - half, b = s + half, d = wall === 'tiles' ? -.05 : -.11, F = d + .04, t = .07, lit = kit.R() < .5 ? .5 : 0;
-    f.reveal(wall === 'tiles' ? 'trim' : wall, a, b, y0, y1, d, 0, wall === 'tiles' ? trim : col);
+  const window_ = (f, s, half, y0, y1, lights, wall, col, flush = false) => {
+    if (kit.lite) return cell.pane(f.P, s - half, s + half, y0, y1, f.out);
+    const a = s - half, b = s + half, d = flush ? .02 : wall === 'tiles' ? -.05 : -.11, F = d + .04, t = .07, lit = kit.R() < .5 ? .5 : 0;
+    if (!flush) f.reveal(wall === 'tiles' ? 'trim' : wall, a, b, y0, y1, d, 0, wall === 'tiles' ? trim : col);
     cell.glass.quad(f.P(a, y0, d), f.P(b, y0, d), f.P(b, y1, d), f.P(a, y1, d), [lit + .01, 0], [lit + .49, 0], [lit + .49, 1], [lit + .01, 1], f.out, white);
     f.flat('trim', a, b, y1 - t, y1, F, trim); f.flat('trim', a, b, y0, y0 + t * 1.3, F, trim);
     f.flat('trim', a, a + t, y0, y1, F, trim); f.flat('trim', b - t, b, y0, y1, F, trim);
     const n = h.sashes ? 1 : lights;
     for (let k = 1; k < n; k++) { const m = lerp(a, b, k / n); f.flat('trim', m - .045, m + .045, y0 + t, y1 - t, F + .004, trim); }
-    const cols = h.sashes ? lights + 1 : 2, rows = h.sashes ? 4 : 3; // glazing bars
+    const cols = h.sashes ? lights + 1 : h.leaded ? 4 : 2, rows = h.sashes ? 4 : h.leaded ? 6 : 3; // glazing bars
     for (let k = 0; k < n; k++) for (let c = 1; c < cols; c++) { const m = lerp(a, b, (k + c / cols) / n); f.flat('trim', m - .011, m + .011, y0 + t, y1 - t, F - .02, trim); }
     for (let r = 1; r < rows; r++) { const y = lerp(y0, y1, r / rows), w = h.sashes && r === 2 ? .03 : .011; f.flat('trim', a + t, b - t, y - w, y + w, F - (w > .02 ? -.006 : .02), trim); }
     f.ledge('trim', a - .07, b + .07, y0 - .07, y0, .08, h.sashes ? white : trim);
     if (wall !== 'tiles' && wall !== 'render' && wall !== 'board') f.ledge('detail', a - .1, b + .1, y1, y1 + .22, .025, white);
   };
   const doorway = (f, s, half, y0, y1, wall, col, leaves) => {
+    if (kit.lite) return cell.pane(f.P, s - half, s + half, y0, y1, f.out);
     f.reveal(wall, s - half, s + half, y0, y1, -.16, 0, col); f.flat('board', s - half, s + half, y0, y1, -.16, doorC);
     for (const x of leaves === 2 ? [s - half, s - .02, s + half - .06] : [s - half, s + half - .06]) f.flat('trim', x, x + .06, y0, y1, -.13, trim);
     f.flat('trim', s - half, s + half, y1 - .07, y1, -.13, trim);
@@ -176,6 +180,7 @@ export function buildHouse(h, kit) {
     f.ledge('detail', s - half - .3, s + half + .3, y0 - .5, y0 + .02, .5, soot);
   };
   const shutter = (f, s, half, y0, y1, wall, col) => { // panelled garage door
+    if (kit.lite) return cell.pane(f.P, s - half, s + half, y0, y1, f.out);
     const c = C(h.garageDoor ?? 0x2c211c);
     f.reveal(wall, s - half, s + half, y0, y1, -.2, 0, col); f.flat('board', s - half, s + half, y0, y1, -.2, c);
     for (const x of [s - half, s + half - .1]) f.flat('trim', x, x + .1, y0, y1, -.12, trim);
@@ -183,14 +188,37 @@ export function buildHouse(h, kit) {
     for (let k = 1; k < 8; k++) { const x = lerp(s - half, s + half, k / 8); f.flat('trim', x - .015, x + .015, y0, y1 - .1, -.19, c.clone().multiplyScalar(.5)); }
   };
 
+  /** porches, laid out along a wall: s = metres along it */
+  const porchAt = (f, s, type) => {
+    if (kit.lite) return;
+    const y = floor + 2.35, t = TILE.tiles, post = (q, d) => { const y0 = low - .3, w = .06; for (const e of [d + w, d - w]) f.flat('trim', q - w, q + w, y0, y, e, trim); for (const e of [-w, w]) cell.trim.quad(f.P(q + e, y0, d - w), f.P(q + e, y0, d + w), f.P(q + e, y, d + w), f.P(q + e, y, d - w), [0, 0], [1, 0], [1, 1], [0, 1], [f.ux * Math.sign(e), 0, f.uz * Math.sign(e)], trim); };
+    const up = [f.out[0], 1, f.out[2]];
+    if (type === 'hood' || type === 'leanto') {
+      const w = type === 'hood' ? .95 : 1.7, d = type === 'hood' ? .8 : 1.35;
+      cell.tiles.quad(f.P(s - w, y, d), f.P(s + w, y, d), f.P(s + w, y + .55, .02), f.P(s - w, y + .55, .02), [0, 0], [2 * w / t, 0], [2 * w / t, .7], [0, .7], up, type === 'hood' ? hung : roofC);
+      f.flat('trim', s - w, s + w, y - .13, y + .01, d, trim);
+      if (type === 'leanto') for (const q of [-1, 1]) post(s + q * (w - .12), d - .1); else for (const q of [-1, 1]) cell.trim.tri(f.P(s + q * .8, y, 0), f.P(s + q * .8, y - .55, 0), f.P(s + q * .8, y, .7), [0, 0], [0, 1], [1, 0], [f.ux * q, 0, f.uz * q], trim);
+      return;
+    }
+    const ped = type === 'pediment', w = ped ? .95 : 1.15, d = ped ? .7 : 1.25, pk = y + (ped ? .5 : .85);
+    for (const q of [-1, 1]) {
+      post(s + q * (w - .14), d - .1);
+      cell.tiles.quad(f.P(s + q * (w + .1), y - .03, 0), f.P(s + q * (w + .1), y - .03, d + .12), f.P(s, pk, d + .12), f.P(s, pk, 0), [0, 0], [d / t, 0], [d / t, w / t], [0, w / t], [f.ux * q, 1, f.uz * q], ped ? lead : roofC);
+      cell.trim.quad(f.P(s + q * (w + .1), y - .17, d + .13), f.P(s, pk - .14, d + .13), f.P(s, pk, d + .13), f.P(s + q * (w + .1), y - .03, d + .13), [0, 0], [1, 0], [1, 1], [0, 1], f.out, trim);
+    }
+    cell.trim.tri(f.P(s - w, y - .02, d), f.P(s + w, y - .02, d), f.P(s, pk - .04, d), [0, 0], [1, 0], [.5, .4], f.out, trim); f.flat('trim', s - w, s + w, y - .16, y, d + .01, trim);
+  };
+
   for (const w of h.wings) {
-    const [u0, u1, v0, v1] = w.b, eaves = floor + w.e, ridge = floor + w.r, two = w.e > 4, mid = two ? floor + w.e * .52 : eaves;
+    const [u0, u1, v0, v1] = w.b, eaves = floor + w.e, ridge = floor + w.r, two = w.e > 4, wallOf = k => w.paint === undefined ? WALL[k] : [WALL[k][0], C(w.paint)], mid = two ? floor + w.e * .52 : eaves;
+    roofC = w.roof === undefined ? mainRoof : C(w.roof);
     const SIDES = { f: [[u0, v1], [u1, v1], u0, 1], r: [[u1, v1], [u1, v0], v1, -1], b: [[u1, v0], [u0, v0], u1, -1], l: [[u0, v0], [u0, v1], v0, 1] };
     for (const side in SIDES) {
+      const upper = [];
       const [a, b, s0, sg] = SIDES[side], f = kit.face(at(...a), at(...b), dir(...{ f: [0, 1], b: [0, -1], l: [-1, 0], r: [1, 0] }[side]));
       f.flat(WALL[w.low][0] === 'tiles' ? 'brick' : w.low === 'board' ? 'brick' : WALL[w.low][0], 0, f.l, low - .5, floor, 0, soot);
       for (const st of two ? [0, 1] : [0]) {
-        const [mat, col] = WALL[st ? w.up : w.low], y0 = st ? mid : floor, y1 = st ? eaves : mid, out = mat === 'tiles' && st ? .05 : 0, cuts = [];
+        const [mat, col] = wallOf(st ? w.up : w.low), y0 = st ? mid : floor, y1 = st ? eaves : mid, out = mat === 'tiles' && st ? .05 : 0, cuts = [];
         for (const [sd, pos, s, width, n] of w.win || []) if (sd === side && s === st) cuts.push({ s: (pos - s0) * sg, half: width / 2, h0: y0 + (st ? .75 : .85), h1: Math.min(y1 - .14, y0 + (st ? 1.95 : 2.12)), n });
         if (!st) for (const [sd, pos, leaves] of w.doors || []) if (sd === side) cuts.push({ s: (pos - s0) * sg, half: leaves === 2 ? .85 : .5, h0: y0, h1: y0 + 2.12, door: leaves });
         if (!st) for (const [sd, pos, width] of w.garage || []) if (sd === side) cuts.push({ s: (pos - s0) * sg, half: width / 2, h0: y0 - .05, h1: y0 + 2.2, shut: true });
@@ -199,16 +227,18 @@ export function buildHouse(h, kit) {
         for (const c of cuts) {
           const p = c.s - c.half, q = c.s + c.half;
           if (p < from || q > f.l) continue;
+          if (kit.lite) { cell.pane(f.P, p, q, c.h0, c.h1, f.out); continue; }
           f.flat(mat, from, p, y0, y1, out, col); if (c.h0 > y0) f.flat(mat, p, q, y0, c.h0, out, col); f.flat(mat, p, q, c.h1, y1, out, col); from = q;
+          if (st) upper.push([p - .1, q + .1]);
           if (c.door) doorway(f, c.s, c.half, c.h0, c.h1, mat, col, c.door); else if (c.shut) shutter(f, c.s, c.half, c.h0, c.h1, mat, col); else window_(f, c.s, c.half, c.h0, c.h1, c.n, mat, col);
         }
         f.flat(mat, from, f.l, y0, y1, out, col);
         if (st && out) f.ledge('tiles', 0, f.l, y0 - .1, y0, .11, hung); // bell-cast bottom course
         if (st && w.band && side === 'f') f.ledge('detail', 0, f.l, y0 - .12, y0 + .12, .05, white);
-        if (h.quoins && mat !== 'tiles') for (const e of [0, 1]) for (let y = y0, k = e; y < y1 - .05; y += .3, k++) { const q = k % 2 ? .44 : .23; f.flat('detail', e ? f.l - q : -.012, e ? f.l + .012 : q, y, Math.min(y1, y + .3), .022, white); }
+        if (!kit.lite && h.quoins && mat !== 'tiles') for (const e of [0, 1]) for (let y = y0, k = e; y < y1 - .05; y += .3, k++) { const q = k % 2 ? .44 : .23; f.flat('detail', e ? f.l - q : -.012, e ? f.l + .012 : q, y, Math.min(y1, y + .3), .022, white); }
       }
-      if (w.timber === side) for (let s = .1; s < f.l; s += .75) f.flat('trim', s, s + .13, mid, eaves, .03, C(0x2b211b));
-      if (w.timber === side) for (const y of [mid, eaves - .16]) f.flat('trim', 0, f.l, y, y + .14, .034, C(0x2b211b));
+      if ((w.timber === side || w.timber === 'all') && two) for (let s = .1; s < f.l; s += .75) if (!upper.some(q => s + .13 > q[0] && s < q[1])) f.flat('trim', s, s + .13, mid, eaves, .03, C(0x2b211b));
+      if ((w.timber === side || w.timber === 'all') && two) for (const y of [mid, eaves - .16]) f.flat('trim', 0, f.l, y, y + .14, .034, C(0x2b211b));
     }
     // roof, worked out along (a) and across (c) the ridge
     const along = w.ax === 'u', A0 = along ? u0 : v0, A1 = along ? u1 : v1, c0 = along ? (v0 + v1) / 2 : (u0 + u1) / 2, W = (along ? v1 - v0 : u1 - u0) / 2, over = .4, rise = ridge - eaves, pitch = rise / W;
@@ -224,32 +254,32 @@ export function buildHouse(h, kit) {
       pts.push([r1, 0, top], [r0, 0, top]);
       if (f0 < 1 && f0 > 0) pts.push([A0 - over, E * (1 - f0), lo + H * f0]);
       const P = pts.map(([a, c, y]) => X(a, c * s, y)), T = pts.map(([a, c]) => [a / t, (E - c) * sl / t]), n = D(0, s * pitch); n[1] = 1;
-      for (let i = 2; i < P.length; i++) cell.tiles.tri(P[0], P[i - 1], P[i], T[0], T[i - 1], T[i], n, roofC);
-      cell.trim.quad(X(A0 - over, s * E, lo - .2), X(A1 + over, s * E, lo - .2), X(A1 + over, s * E, lo), X(A0 - over, s * E, lo), [0, 0], [1, 0], [1, 1], [0, 1], D(0, s), trim); // fascia
+      for (let i = 2; i < P.length; i++) cell[RT].tri(P[0], P[i - 1], P[i], T[0], T[i - 1], T[i], n, roofC);
+      cell.trim.quad(X(A0 - over, s * E, lo - .2), X(A1 + over, s * E, lo - .2), X(A1 + over, s * E, lo), X(A0 - over, s * E, lo), [0, 0], [1, 0], [1, 1], [0, 1], D(0, s), edge); // fascia
       cell.trim.quad(X(A0 - over, s * E, lo - .2), X(A1 + over, s * E, lo - .2), X(A1 + over, s * W, lo - .2), X(A0 - over, s * W, lo - .2), [0, 0], [1, 0], [1, 1], [0, 1], [0, -1, 0], trim); // soffit
       const g = s * (E + .05), G = [[A0 - over, lo - .02], [A1 + over, lo - .02]]; // gutter
       cell.trim.quad(X(G[0][0], g, lo - .13), X(G[1][0], g, lo - .13), X(G[1][0], g, lo - .02), X(G[0][0], g, lo - .02), [0, 0], [1, 0], [1, 1], [0, 1], D(0, s), dark);
     }
     for (const [type, A, s, r, f] of [[w.ends[0], A0, -1, r0, f0], [w.ends[1], A1, 1, r1, f1]]) {
-      const [mat, col] = WALL[w.gab], tw = TILE[mat], yT = lerp(lo, top, f), cT = E * (1 - f), o = D(s, 0), Aw = A + s * (mat === 'tiles' ? .05 : 0);
+      const [mat, col] = wallOf(w.gab), tw = TILE[mat], yT = lerp(lo, top, f), cT = E * (1 - f), o = D(s, 0), Aw = A + s * (mat === 'tiles' ? .05 : 0);
       if (f > 0) { // gable wall up to the shoulder, then white barge boards
         const y1 = f === 1 ? ridge : eaves + rise * f, c1 = W * (1 - f), p = [[-W, eaves], [W, eaves], ...(f === 1 ? [[0, y1]] : [[c1, y1], [-c1, y1]])];
         for (let i = 2; i < p.length; i++) cell[mat].tri(X(Aw, ...p[0]), X(Aw, ...p[i - 1]), X(Aw, ...p[i]), ...[p[0], p[i - 1], p[i]].map(q => [q[0] / tw, q[1] / tw]), o, col);
         for (const q of [-1, 1]) {
-          cell.trim.quad(X(A + s * over, q * E, lo - .22), X(A + s * over, q * cT, yT - .22), X(A + s * over, q * cT, yT), X(A + s * over, q * E, lo), [0, 0], [1, 0], [1, 1], [0, 1], o, trim);
+          cell.trim.quad(X(A + s * over, q * E, lo - .22), X(A + s * over, q * cT, yT - .22), X(A + s * over, q * cT, yT), X(A + s * over, q * E, lo), [0, 0], [1, 0], [1, 1], [0, 1], o, edge);
           cell.trim.quad(X(A + s * over, q * E, lo - .02), X(A + s * over, q * cT, yT - .02), X(A, q * cT, yT - .02), X(A, q * E, lo - .02), [0, 0], [1, 0], [1, 1], [0, 1], [0, -1, 0], trim);
         }
       }
       if (f < 1) { // the hipped part
         const n = D(s, 0); n[1] = .8; const e = E * (1 - f), len = Math.hypot(top - yT, A + s * over - r);
-        cell.tiles.tri(X(A + s * over, -e, yT), X(A + s * over, e, yT), X(r, 0, top), [-e / t, 0], [e / t, 0], [0, len / t], n, roofC);
+        cell[RT].tri(X(A + s * over, -e, yT), X(A + s * over, e, yT), X(r, 0, top), [-e / t, 0], [e / t, 0], [0, len / t], n, roofC);
         cell.trim.quad(X(A + s * over, -e, yT - .16), X(A + s * over, e, yT - .16), X(A + s * over, e, yT), X(A + s * over, -e, yT), [0, 0], [1, 0], [1, 1], [0, 1], o, trim);
         for (const q of [-1, 1]) cell.tiles.quad(X(A + s * over, q * e, yT + .02), X(A + s * (over - .22), q * e, yT + .1), X(r, q * .1, top + .1), X(r, 0, top + .02), [0, 0], [.1, 0], [.1, 2], [0, 2], UP, pot);
       }
     }
-    for (const q of [-1, 1]) cell.tiles.quad(X(r0, q * .2, top - .1), X(r1, q * .2, top - .1), X(r1, 0, top + .1), X(r0, 0, top + .1), [0, 0], [(r1 - r0) / t, 0], [(r1 - r0) / t, .1], [0, .1], UP, roofC);
+    for (const q of [-1, 1]) cell[RT].quad(X(r0, q * .2, top - .1), X(r1, q * .2, top - .1), X(r1, 0, top + .1), X(r0, 0, top + .1), [0, 0], [(r1 - r0) / t, 0], [(r1 - r0) / t, .1], [0, .1], UP, roofC);
 
-    if (w.eyebrow) { // low curved dormer: tile-hung face, arched window, tiles sweeping over
+    if (w.eyebrow && !kit.lite) { // low curved dormer: tile-hung face, arched window, tiles sweeping over
       const [uc, wide, hi] = w.eyebrow, N = 18, vf = v1 - .15, y0 = lo + .55, curve = (k, W2, Hh) => { const s = k / N * 2 - 1; return [uc + s * W2 / 2, Hh * Math.pow(Math.cos(s * Math.PI / 2), .8)]; };
       const back = y => c0 + W + over - (y - lo) / pitch;
       for (let k = 0; k < N; k++) {
@@ -282,6 +312,28 @@ export function buildHouse(h, kit) {
       cell.tiles.quad(V(m - 1, v1 + .9, y), V(m + 1, v1 + .9, y), V(m + .8, v1, y + .55), V(m - .8, v1, y + .55), [0, 0], [2 / t, 0], [2 / t, 1 / t], [0, 1 / t], [vx, 1, vz], hung);
       for (const s of [-1, 1]) box('trim', m + s * .85 - .05, m + s * .85 + .05, v1, v1 + .75, y - .1, y, C(0x4a3626));
     }
+    for (const [side, pos, type] of w.porches || []) porchAt(kit.face(at(...SIDES[side][0]), at(...SIDES[side][1]), dir(0, 1)), (pos - SIDES[side][2]) * SIDES[side][3], type);
+    for (const [side, pos, width] of w.attic || []) { const [a, b, s0, sg] = SIDES[side], f = kit.face(at(...a), at(...b), dir(...{ f: [0, 1], b: [0, -1], l: [-1, 0], r: [1, 0] }[side])), y = eaves + (ridge - eaves) * .18; window_(f, (pos - s0) * sg, width / 2, y, y + Math.min(1.1, (ridge - eaves) * .36), width > 1 ? 2 : 1, WALL[w.gab][0], WALL[w.gab][1], true); }
+    const on = side => { const [a, b, s0, sg] = SIDES[side], f = kit.face(at(...a), at(...b), dir(...{ f: [0, 1], b: [0, -1], l: [-1, 0], r: [1, 0] }[side])); return [f, pos => (pos - s0) * sg]; }, black = C(0x231d1a);
+    for (const [side, pos, st, width, n] of w.win || []) if (st === 2) { const [f, m] = on(side), y = eaves + .2; window_(f, m(pos), width / 2, y, y + Math.min(1.25, (ridge - eaves) * .42), n, wallOf(w.gab)[0], wallOf(w.gab)[1], true); }
+    for (const [side, list] of w.studs || []) { const [f, m] = on(side); for (const q of list) f.flat('trim', m(q) - .08, m(q) + .08, floor, eaves, .035, black); f.flat('trim', 0, f.l, eaves - .18, eaves, .036, black); }
+    if (w.timberGab) for (const side of along ? ['l', 'r'] : ['f', 'b']) {
+      const [f] = on(side), top = p => eaves + (ridge - eaves) * (1 - Math.abs(p / f.l * 2 - 1)) - .1;
+      for (let p = .35; p < f.l; p += .5) if (top(p) > eaves + .15) f.flat('trim', p - .06, p + .06, eaves, top(p), .03, black);
+      for (const k of [0, .38]) { const y = eaves + (ridge - eaves) * k, in_ = f.l * k / 2 + .1; f.flat('trim', in_, f.l - in_, y, y + .15, .036, black); }
+    }
+    for (const [side, pos, sill, width, hh] of w.lancets || []) { // pointed arch, glazed in strips
+      const [f, m] = on(side), N = 10, s = m(pos), y0 = floor + sill, rise = width * .95, top = k => y0 + hh - rise + rise * Math.pow(1 - Math.pow(Math.abs(k / N * 2 - 1), 1.6), .62), P = k => s - width / 2 + width * k / N, frame = C(h.trim === 0x1a332b ? 0xf1efe8 : h.trim);
+      if (kit.lite) { cell.pane(f.P, s - width / 2, s + width / 2, y0, y0 + hh - rise * .4, f.out); continue; }
+      for (let k = 0; k < N; k++) {
+        cell.glass.quad(f.P(P(k), y0, .02), f.P(P(k + 1), y0, .02), f.P(P(k + 1), top(k + 1), .02), f.P(P(k), top(k), .02), [k / N * .48 + .01, 0], [(k + 1) / N * .48 + .01, 0], [(k + 1) / N * .48 + .01, 1], [k / N * .48 + .01, 1], f.out, white);
+        cell.trim.quad(f.P(P(k), top(k) - .05, .05), f.P(P(k + 1), top(k + 1) - .05, .05), f.P(P(k + 1), top(k + 1) + .1, .05), f.P(P(k), top(k) + .1, .05), [0, 0], [1, 0], [1, 1], [0, 1], f.out, frame);
+      }
+      for (const q of [-1, 1]) f.flat('trim', s + q * width / 2 - .05, s + q * width / 2 + .05, y0, y0 + hh - rise, .05, frame);
+      f.flat('trim', s - .03, s + .03, y0, y0 + hh - .1, .045, frame); f.ledge('trim', s - width / 2 - .1, s + width / 2 + .1, y0 - .1, y0, .1, frame);
+    }
+    if (w.rooflights && !along && !kit.lite) for (const [side, pos] of w.rooflights) { const q = side === 'l' ? -1 : 1, y = c => lo + (E - c) * pitch + .06, c1 = E * .62, c2 = E * .38, n = D(0, q * pitch); n[1] = 1; cell.glass.quad(X(pos - .4, q * c1, y(c1)), X(pos + .4, q * c1, y(c1)), X(pos + .4, q * c2, y(c2)), X(pos - .4, q * c2, y(c2)), [0.01, 0], [.49, 0], [.49, 1], [.01, 1], n, white); }
+    if (h.extras) for (const s of [-1, 1]) box('trim', ...(along ? [s < 0 ? u0 + .12 : u1 - .2, s < 0 ? u0 + .2 : u1 - .12, v1, v1 + .09] : [u1, u1 + .09, s < 0 ? v0 + .12 : v1 - .2, s < 0 ? v0 + .2 : v1 - .12]), low, eaves - .1, dark); // downpipes
     collide([at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1)]);
   }
   if (h.porch) { // lean-to between the gables with a white pediment on posts
@@ -299,6 +351,23 @@ export function buildHouse(h, kit) {
     box('brick', u - a / 2 - .1, u + a / 2 + .1, v - b / 2 - .1, v + b / 2 + .1, T - .12, T + .06, soot);
     for (const k of Math.max(a, b) > 1 ? [-.24, .24] : [0]) { const [pu, pv] = a > b ? [u + k, v] : [u, v + k]; box('trim', pu - .11, pu + .11, pv - .11, pv + .11, T + .06, T + .55, pot); }
   }
+  if (h.turret) { // belfry or bellcote with a spire
+    const T = h.turret, n = T.sides, r = T.w / 2 / Math.cos(Math.PI / n), [mat] = WALL[T.wall], col = T.wall === 'board' ? C(h.hung) : WALL[T.wall][1], t = TILE[mat], tip = V(T.u, T.v, floor + T.top), rc = C(T.roof), ring = (k, q) => { const a = (k + .5) / n * Math.PI * 2; return [T.u + Math.cos(a) * r * q, T.v + Math.sin(a) * r * q]; };
+    for (let k = 0; k < n; k++) {
+      const a = ring(k, 1), b = ring(k + 1, 1), o = dir((a[0] + b[0]) / 2 - T.u, (a[1] + b[1]) / 2 - T.v), l = Math.hypot(b[0] - a[0], b[1] - a[1]), y0 = floor + T.y0, y1 = floor + T.y1, y2 = T.open ? y0 + (y1 - y0) * .35 : y1, u = [o[0], .3, o[2]];
+      cell[mat].quad(V(...a, y0), V(...b, y0), V(...b, y2), V(...a, y2), [0, y0 / t], [l / t, y0 / t], [l / t, y2 / t], [0, y2 / t], o, col);
+      if (T.open) { const p = ring(k, .92); box('trim', p[0] - .06, p[0] + .06, p[1] - .06, p[1] + .06, y0, y1, C(0xf1efe8)); }
+      else if (T.sides > 4 && !kit.lite) { const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], e = [(b[0] - a[0]) / l * .22, (b[1] - a[1]) / l * .22], g = q => [m[0] + e[0] * q + (m[0] - T.u) * .03, m[1] + e[1] * q + (m[1] - T.v) * .03]; cell.trim.quad(V(...g(-1), y1 - 2.6), V(...g(1), y1 - 2.6), V(...g(1), y1 - .7), V(...g(-1), y1 - .7), [0, 0], [1, 0], [1, 1], [0, 1], o, dark); }
+      cell.stone ? cell.stone.tri(V(...ring(k, 1.14), y1), V(...ring(k + 1, 1.14), y1), tip, [0, 0], [1, 0], [.5, 4], u, rc) : 0;
+    }
+  }
+  if (!kit.lite && kit.plate) {
+    if (h.sign) { const g = h.sign, W = Math.max(...h.wings.filter(w => ({ f: 1, b: 1 })[g.side] ? g.pos >= w.b[0] && g.pos <= w.b[1] : g.pos >= w.b[2] && g.pos <= w.b[3]).map(w => ({ f: w.b[3], b: -w.b[2], l: -w.b[0], r: w.b[1] })[g.side])) + .08, p = { f: [g.pos, W], b: [g.pos, -W], l: [-W, g.pos], r: [W, g.pos] }[g.side], o = dir(...{ f: [0, 1], b: [0, -1], l: [-1, 0], r: [1, 0] }[g.side]); kit.plate(g, V(...p, floor + g.y), o); }
+    if (h.post) { const g = h.post, y = world.heightAt(g.x, g.z), l = Math.hypot(...g.face), o = [g.face[0] / l, 0, g.face[1] / l], s = g.legs === 1 ? 1.15 : 1.7, hh = g.legs === 1 ? 1.35 : .8; kit.plate({ ...g, w: s, h: hh }, [g.x + o[0] * .06, y + g.h - hh / 2, g.z + o[2] * .06], o, true);
+      const c = [g.x - h.c[0], g.z - h.c[1]], U = c[0] * ux + c[1] * uz, Q = c[0] * vx + c[1] * vz; for (const e of g.legs === 1 ? [0] : [-.75, .75]) { const px = U + (-o[2] * ux + o[0] * uz) * e, pz = Q + (-o[2] * vx + o[0] * vz) * e; box('trim', px - .06, px + .06, pz - .06, pz + .06, y - .3, y + g.h + .1, trim); } }
+  }
+  for (const g of h.piers || []) { const dx = g.x - h.c[0], dz = g.z - h.c[1], U = dx * ux + dz * uz, Q = dx * vx + dz * vz, y = world.heightAt(g.x, g.z), r = g.w / 2, wc = C(0xf1efe8), b = (q, a, z, m, c) => box(m, U - r * q, U + r * q, Q - r * q, Q + r * q, y + a, y + z, c); b(1.08, -.4, .5, 'brick', soot); b(1, .5, g.h - 1.1, 'render', wc); b(1.15, g.h - 1.1, g.h - .85, 'stone', wc); b(.5, g.h - .85, g.h - .65, 'stone', wc); b(.36, g.h - .65, g.h, 'stone', wc); }
+
   const all = h.wings.map(w => w.b), B = [Math.min(...all.map(b => b[0])), Math.max(...all.map(b => b[1])), Math.min(...all.map(b => b[2])), Math.max(...all.map(b => b[3]))];
   return { floor, p: [at(B[0], B[2]), at(B[1], B[2]), at(B[1], B[3]), at(B[0], B[3])] };
 }

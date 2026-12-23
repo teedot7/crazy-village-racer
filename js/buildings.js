@@ -3,13 +3,17 @@ import * as THREE from 'three';
 import { rng, pointInPoly, clamp } from './geo.js';
 import { createGarages } from './garage.js';
 import { houseFor, buildHouse, buildClose } from './ashley.js';
+import { createVillage, layDrives } from './village.js';
+import { LANDMARKS } from './landmarks.js';
+import { buildBoundaries } from './boundaries.js';
 
 const FOOT = new Set(['footway', 'bridleway', 'path', 'steps', 'cycleway', 'pedestrian']);
 const FARM = new Set(['barn', 'stable', 'farm_auxiliary', 'farm', 'shed', 'garage', 'warehouse', 'industrial', 'roof']);
 const ROOFS = [0xb5533a, 0xa4472f, 0x8e4a38, 0x6d6f78, 0x585c66, 0xbc6b43];
 const WIDE = new Set(['service', 'track', 'bridleway']);
 const BAY = 3.2, STOREY = 2.7, TAN = 0.82, OVER = 0.35;
-const CHUNK = 800, NEAR = 500, DETAIL = 200;
+const CHUNK = 250, DETAIL = 420; // beyond DETAIL metres a block of houses becomes one plain coloured mesh
+const PLAIN = { brick: 0x9c5a43, flint: 0x6f6e6a, stock: 0xb08a5a, render: 0xe2dccb, board: 0xd2cec4, tiles: 0xb8aea4, thatch: 0xa08558, stone: 0xc8c4bc, detail: 0x9c5a43 };
 const UP = [0, 1, 0];
 
 /* ---------- textures: colour, normal and roughness painted from a height field ---------- */
@@ -185,6 +189,7 @@ class Batch {
     g.setAttribute('uv', new THREE.Float32BufferAttribute(this.u, 2));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3));
     g.computeBoundingSphere();
+    this.p = this.n = this.u = this.c = []; // free the working copy
     const m = new THREE.Mesh(g, mat); m.castShadow = m.receiveShadow = true; m.matrixAutoUpdate = false;
     return m;
   }
@@ -299,10 +304,10 @@ function clearRoads(world) {
     const far = Math.hypot(dx, dz);
     if (w.d < 0 || far > 8) { // hemmed in between two lanes: trim it instead
       let k = .95, q; for (; k > .55; k -= .05) { q = p.map(v => [c[0] + (v[0] - c[0]) * k, c[1] + (v[1] - c[1]) * k]); if (worst(q, 0, 0).d >= .1) break; }
-      if (k > .55) { b.poly = q; moved++; } else left.push({ id: b.id, x: c[0], z: c[1], depth: -first, far });
+      if (k > .55) { b.poly = q; b.trimmed = true; moved++; } else left.push({ id: b.id, x: c[0], z: c[1], depth: -first, far });
       continue;
     }
-    b.poly = p.map(q => [q[0] + dx, q[1] + dz]); moved++;
+    b.poly = p.map(q => [q[0] + dx, q[1] + dz]); b.slid = [dx, dz]; moved++;
   }
   return { moved, left };
 }
@@ -329,7 +334,14 @@ export function createBuildings(world) {
     return Math.hypot(x - g[0] - g[2] * t, z - g[1] - g[3] * t) >= 6 + r;
   });
 
-  const colliders = [], sign = new Batch(), cells = new Map(), fine = new Map();
+  // the walls and fences were placed by eye: keep them off garage forecourts
+  if (world.looks?.edges) world.looks.edges = world.looks.edges.filter(e => e.pts.every((p, i) => {
+    const q = e.pts[i + 1] || p, n = Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / 3) || 1;
+    for (let k = 0; k <= n; k++) if (!open(p[0] + (q[0] - p[0]) * k / n, p[1] + (q[1] - p[1]) * k / n, 9)) return false;
+    return true;
+  }));
+
+  const colliders = [], sign = new Batch(), cells = new Map(), far = new Map();
   const col = new THREE.Color(), roofCol = new THREE.Color(), trim = new THREE.Color(), doorCol = new THREE.Color(), white = new THREE.Color(1, 1, 1);
   const dark = new THREE.Color(0x232120), sill = new THREE.Color(0xd8cfbc), lead = new THREE.Color(0x3b3d40), pot = new THREE.Color(0xb4603f), soot = new THREE.Color(0x8c8c8c);
   let cell; // batches of the chunk being built; trim and detail live in small chunks that drop out with distance
@@ -339,15 +351,23 @@ export function createBuildings(world) {
     if (!c) { map.set(k, c = { i, j }); for (const n of names) c[n] = new Batch(); }
     return c;
   };
+  let lite = false;
+  const tint = Object.fromEntries(Object.entries(PLAIN).map(([n, c]) => [n, new THREE.Color(c)])), paneCol = new THREE.Color(0x3d4650);
   const use = (x, z) => {
-    cell = { ...chunkOf(cells, CHUNK, ['brick', 'flint', 'render', 'board', 'tiles', 'thatch', 'glass', 'stock', 'paving', 'gravel', 'stone'], x, z) };
-    const d = chunkOf(fine, NEAR, ['trim', 'detail'], x, z);
-    cell.trim = d.trim; cell.detail = d.detail;
+    if (lite) { // every material goes into one mesh, tinted with its average colour; joinery is dropped
+      const B = chunkOf(far, CHUNK, ['all'], x, z).all; cell = {};
+      for (const [n, c] of Object.entries(tint)) { const k = (col, o = B.tmp ||= new THREE.Color()) => o.copy(c).multiply(col); cell[n] = { tri: (a, b, d, ta, tb, td, h, col) => B.tri(a, b, d, ta, tb, td, h, k(col)), quad: (a, b, d, e, ta, tb, td, te, h, col) => B.quad(a, b, d, e, ta, tb, td, te, h, k(col)) }; }
+      cell.trim = cell.glass = cell.paving = cell.gravel = { tri() {}, quad() {} };
+      cell.pane = (P, s0, s1, y0, y1, out) => B.quad(P(s0, y0, .12), P(s1, y0, .12), P(s1, y1, .12), P(s0, y1, .12), [0, 0], [0, 0], [0, 0], [0, 0], out, paneCol);
+      return cell;
+    }
+    cell = { ...chunkOf(cells, CHUNK, ['brick', 'flint', 'render', 'board', 'tiles', 'thatch', 'glass', 'stock', 'paving', 'gravel', 'stone', 'trim', 'detail'], x, z) };
     return cell;
   };
 
   function collider(x, z, r) { if (r >= 0.25 && open(x, z, r)) colliders.push({ x, z, r }); }
   function collide(p) {
+    if (lite) return;
     for (let i = 0; i < p.length; i++) {
       const a = p[i], b = p[(i + 1) % p.length], l = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.ceil(l / 1.5)), o = outward(a, b);
       for (let k = 0; k < n; k++) {
@@ -390,6 +410,7 @@ export function createBuildings(world) {
 
   /** sash window: brick reveal, stone sill, painted frame, meeting rail, glazing bars */
   function sash(f, wall, s0, s1, y0, y1, lit, surround) {
+    if (lite) return;
     const d = -0.13, u = lit ? .5 : 0;
     f.reveal(surround === 'brick' ? 'detail' : surround, s0, s1, y0, y1, d, 0, surround === wall ? col : white);
     cell.glass.quad(f.P(s0, y0, d), f.P(s1, y0, d), f.P(s1, y1, d), f.P(s0, y1, d), [u + .01, 0], [u + .49, 0], [u + .49, 1], [u + .01, 1], f.out, white);
@@ -424,6 +445,7 @@ export function createBuildings(world) {
   }
   /** brick corner stones on flint walls */
   function quoins(p, y0, y1) {
+    if (lite) return;
     for (let i = 0; i < p.length; i++) {
       const a = p[(i + p.length - 1) % p.length], v = p[i], b = p[(i + 1) % p.length];
       for (const [from, to] of [[a, v], [v, b]]) {
@@ -463,6 +485,7 @@ export function createBuildings(world) {
             half = Math.min(.55, bw / 2 - .35); h0 = y0 + .85; h1 = Math.min(y1 - .22, h0 + (s ? 1.05 : 1.2));
           }
           if (h1 > y1 - .05 || bw / 2 < half + .1) continue;
+          if (lite) { cell.pane(f.P, m - half, m + half, h0, h1, f.out); continue; }
           if (m - half > from) f.flat(style, from, m - half, y0, y1, 0, col);
           if (h0 > y0) f.flat(style, m - half, m + half, y0, h0, 0, col);
           f.flat(style, m - half, m + half, h1, y1, 0, col);
@@ -596,23 +619,42 @@ export function createBuildings(world) {
   }
 
   /* ---- mapped buildings ---- */
-  const mapped = [];
-  const HR = rng(77), kit = { THREE, world, use, face, collide, TILE, R: HR };
+  const mapped = [], specFor = createVillage(world), detailed = [], marks = new Map(), part = new Set();
+  for (const m of LANDMARKS) { const [a, ...rest] = m.ids.filter(id => world.buildings.some(b => b.id === id)); if (a === undefined) continue; marks.set(a, m); rest.forEach(id => part.add(id)); }
+  const HR = rng(77), kit = { THREE, world, use, face, collide, TILE, R: HR, extra: new THREE.Group() };
+  const hex = c => '#' + c.toString(16).padStart(6, '0');
+  /** a painted sign board */
+  kit.plate = (g, pos, out, both) => {
+    const cv = document.createElement('canvas'), W = cv.width = 256, H = cv.height = Math.round(256 * g.h / g.w), c = cv.getContext('2d'), words = g.text.split(' '), lines = [];
+    const n = Math.max(1, Math.min(words.length, Math.round(Math.sqrt(g.text.length * H / W / 1.7)))), per = g.text.length / n;
+    for (const w of words) lines.length && (lines[lines.length - 1] + ' ' + w).length <= per + 2 ? lines[lines.length - 1] += ' ' + w : lines.push(w);
+    c.fillStyle = hex(g.bg); c.fillRect(0, 0, W, H); c.strokeStyle = c.fillStyle = hex(g.fg); c.lineWidth = 5; c.strokeRect(7, 7, W - 14, H - 14); c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.font = `bold ${Math.min(54, H * .72 / lines.length)}px Georgia,serif`; lines.forEach((t, i) => c.fillText(t, W / 2, H / 2 + (i - (lines.length - 1) / 2) * H * .8 / lines.length, W - 34));
+    const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+    for (const s of both ? [1, -1] : [1]) { const m = new THREE.Mesh(new THREE.PlaneGeometry(g.w, g.h), new THREE.MeshStandardMaterial({ map: t, roughness: .6 })); m.position.set(pos[0] - (s < 0 ? out[0] * .14 : 0), pos[1], pos[2] - (s < 0 ? out[2] * .14 : 0)); m.rotation.y = Math.atan2(out[0] * s, out[2] * s); kit.extra.add(m); }
+  };
   for (const b of world.buildings) {
-    const mid = b.poly.slice(0, -1).reduce((s, q, i, a) => [s[0] + q[0] / a.length, s[1] + q[1] / a.length], [0, 0]), special = houseFor(mid[0], mid[1]);
+    const mid = b.poly.slice(0, -1).reduce((s, q, i, a) => [s[0] + q[0] / a.length, s[1] + q[1] / a.length], [0, 0]), special = houseFor(mid[0], mid[1]) || marks.get(b.id) || specFor(b);
+    if (part.has(b.id)) continue; // drawn with its landmark
     if (special) {
+      kit.R = special.seed || HR; if (special.extras) detailed.push({ h: special, b });
       const { p, floor } = buildHouse(special, kit), q = ring(p);
-      mapped.push({ o: obb(q), p: q, front: 0, eaves: floor + 5, base: floor - .5, hi: floor, home: false, b });
+      lite = true; buildHouse(special, { ...kit, lite }); lite = false;
+      const front = q.reduce((m, a, i) => { const o = outward(a, q[(i + 1) % 4]), d = o[0] * special.v[0] + o[2] * special.v[1]; return d > m[1] ? [i, d] : m; }, [0, -2])[0];
+      mapped.push({ o: obb(q), p: q, front, signed: !!(special.sign || special.post), eaves: floor + 5, base: floor - .5, hi: floor, home: false, b });
       continue;
     }
     const p = ring(b.poly);
     if (p.length < 3 || Math.abs(area2(p)) < 4) continue;
+    lite = true; build(p, b.kind, b.height || 5.5, b.id || mapped.length + 1, b); lite = false;
     const info = build(p, b.kind, b.height || 5.5, b.id || mapped.length + 1, b);
     info.b = b;
     mapped.push(info);
   }
 
-  const close = buildClose(kit);
+  layDrives(world, kit, detailed);
+  const close = buildClose(kit), bounds = buildBoundaries(kit, world.looks?.edges || [], world.looks?.misc || []);
+  colliders.push(...bounds.colliders);
 
   /* ---- procedural cottages where the map has a residential area but no buildings ---- */
   const homes = world.buildings.some(b => b.source) ? [] : (world.areas || []).filter(a => a.kind === 'residential').filter(a => !mapped.some(m => pointInPoly(m.o.x, m.o.z, a.poly)));
@@ -691,10 +733,10 @@ export function createBuildings(world) {
   const signs = new Map();
   for (const poi of world.pois || []) if (poi.kind === 'pub' || poi.kind === 'school') {
     const i = nearest(poi.p);
-    if (i && Math.hypot(i.o.x - poi.p[0], i.o.z - poi.p[1]) < 80) signs.set(i, { name: poi.name || i.b.name, pub: poi.kind === 'pub' });
+    if (i && !i.signed && Math.hypot(i.o.x - poi.p[0], i.o.z - poi.p[1]) < 80) signs.set(i, { name: poi.name || i.b.name, pub: poi.kind === 'pub' });
   }
   for (const i of mapped) {
-    if (!signs.has(i) && /\b(inn|arms)\b|the horns|royal oak/i.test(i.b.name || '')) signs.set(i, { name: i.b.name, pub: true });
+    if (!i.signed && !signs.has(i) && /\b(inn|arms)\b|the horns|royal oak/i.test(i.b.name || '')) signs.set(i, { name: i.b.name, pub: true });
   }
   const atlas = document.createElement('canvas'); atlas.width = atlas.height = 1024;
   const g = atlas.getContext('2d');
@@ -734,7 +776,7 @@ export function createBuildings(world) {
   });
 
   /* ---- assemble: one mesh per material per chunk; fine joinery drops out with distance ---- */
-  const group = new THREE.Group(); group.name = 'buildings'; group.userData.slid = slid; group.add(close);
+  const group = new THREE.Group(); group.name = 'buildings'; group.userData.slid = slid; group.add(close, bounds.group, kit.extra);
   const glass = glassMaterial();
   const mats = {
     brick: material('brick', 11), flint: material('flint', 12, { envMapIntensity: .5 }), stock: material('stock', 17), paving: material('paving', 18, { polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -10 }), gravel: material('gravel', 19, { polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }), stone: material('stone', 20), render: material('render', 13), board: material('board', 14),
@@ -742,20 +784,20 @@ export function createBuildings(world) {
     trim: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .6, metalness: 0, side: THREE.DoubleSide }),
   };
   mats.detail = mats.brick;
-  for (const c of cells.values()) for (const [name, mat] of Object.entries(mats)) {
-    if (!c[name]?.p.length) continue;
-    const mesh = c[name].mesh(mat); mesh.name = name;
-    group.add(mesh);
-  }
-  for (const c of fine.values()) {
-    const x = (c.i + .5) * NEAR, z = (c.j + .5) * NEAR, lodNode = new THREE.LOD(), near = new THREE.Group();
-    lodNode.position.set(x, world.heightAt(x, z), z);
-    near.position.copy(lodNode.position).negate();
-    for (const name of ['trim', 'detail']) if (c[name].p.length) {
-      const mesh = c[name].mesh(mats[name]); mesh.name = name; mesh.castShadow = false; near.add(mesh);
+  const lods = [], plain = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .9, metalness: 0, side: THREE.DoubleSide });
+  for (const k of new Set([...cells.keys(), ...far.keys()])) {
+    const c = cells.get(k) || far.get(k), x = (c.i + .5) * CHUNK, z = (c.j + .5) * CHUNK, lod = new THREE.LOD(), near = new THREE.Group(), y = world.heightAt(x, z);
+    lod.position.set(x, y, z); near.position.set(-x, -y, -z);
+    for (const [name, mat] of Object.entries(mats)) {
+      if (!cells.get(k)?.[name]?.p.length) continue;
+      const mesh = c[name].mesh(mat); mesh.name = name;
+      if (name === 'trim' || name === 'detail') mesh.castShadow = false;
+      near.add(mesh);
     }
-    lodNode.addLevel(near, 0); lodNode.addLevel(new THREE.Object3D(), DETAIL + NEAR * .5);
-    group.add(lodNode);
+    const B = far.get(k)?.all, away = B?.p.length ? B.mesh(plain) : new THREE.Object3D();
+    away.name = 'far'; away.castShadow = false; away.position.copy(near.position); away.updateMatrix();
+    lod.addLevel(near, 0, .04); lod.addLevel(away, DETAIL, .04); lods.push(lod);
+    group.add(lod);
   }
   if (sign.p.length) {
     const t = new THREE.CanvasTexture(atlas); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
@@ -764,5 +806,8 @@ export function createBuildings(world) {
   }
   const setNight = on => { glass.emissiveIntensity = on ? 1.3 : 0; };
 
-  return { group, colliders, setNight, procedural };
+  /** quality tier from quality.js: how far off houses keep their full detail */
+  const setQuality = q => { for (const l of lods) l.levels[1].distance = DETAIL * (q.lod ?? 1); };
+
+  return { group, colliders, setNight, setQuality, procedural };
 }

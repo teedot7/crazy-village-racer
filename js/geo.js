@@ -3,6 +3,7 @@ import {addDrives} from './ashley.js';
 export async function loadWorld(url='data/world.json'){const get=async u=>{const r=await fetch(u);if(!r.ok)throw Error(u+' '+r.status);return r},d=await(await get(url)).json(),dir=url.replace(/[^/]*$/,'');
  // heights and vegetation from laser scans sit in binary files beside world.json
  const[t,c]=await Promise.all([d.terrain,d.canopy].map(async q=>q?.file?(await get(dir+q.file)).arrayBuffer():null));
+ const extra=async n=>{try{return await(await get(dir+n)).json()}catch{return null}};[d.shapes,d.looks]=await Promise.all([extra('houses.json').then(q=>q?.houses||{}),extra('looks.json').then(q=>q||{})]);
  addDrives(d);return new World(unpack(d,t,c))}
 export function unpack(d,t,c){if(t){const q=new Uint16Array(t),T=d.terrain,h=T.h=new Float32Array(q.length);for(let i=0;i<q.length;i++)h[i]=T.base+q[i]*T.scale}if(c)d.canopy.v=new Uint8Array(c);return d}
 export const fwd=h=>({x:Math.sin(h),z:-Math.cos(h)});
